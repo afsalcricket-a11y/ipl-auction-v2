@@ -132,6 +132,7 @@ export interface Player {
     set_name?: string;
     prev_team?: TeamCode | null;
     rating?: number;
+    order_no?: number;
 }
 
 export interface ChatMsg {
