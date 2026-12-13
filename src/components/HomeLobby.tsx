@@ -1,506 +1,674 @@
-import { Lock, Palette, Play, RefreshCw, WifiOff } from 'lucide-react';
-import { audio } from '../lib/audio';
-import { getActivePlan, useAuctionStore } from '../store/useAuctionStore';
+import { useState } from 'react';
 import {
-    RET_PLANS,
+    Bot,
+    Check,
+    Copy,
+    Lock,
+    LogOut,
+    Play,
+    Shield,
+    Sparkles,
+    UserPlus,
+    Users,
+} from 'lucide-react';
+import { audio } from '../lib/audio';
+import { useAuctionStore } from '../store/useAuctionStore';
+import {
+    formatCr,
     TEAM_COLORS,
+    TEAM_NAMES,
     TEAMS,
-    THEMES,
-    type AuctionMode,
-    type RetentionPlanKey,
+    type Player,
+    type RoomMode,
+    type TeamCode,
 } from '../types/auction';
 
-const MODE_CARDS: ReadonlyArray<{
-    key: AuctionMode;
-    title: string;
-    desc: string;
-}> = [
-        {
-            key: 'm1',
-            title: 'Mode 1 (No Retention)',
-            desc: 'Full 280 Players, Direct Start',
-        },
-        {
-            key: 'm2',
-            title: 'Mode 2 (Retention + RTM)',
-            desc: '2026 Retention + Mega Auction + RTM',
-        },
-        {
-            key: 'ai',
-            title: 'Online vs AI Mode',
-            desc: 'Play Solo (1+9 AI) or with Friends • Mid-Game AI Takeover',
-        },
-    ];
+export interface HomeScreenProps {
+    onOpenOfflineAi?: () => void;
+}
 
-export function HomeScreen({
-    onOpenOfflineAi,
-}: {
-    onOpenOfflineAi: () => void;
-}) {
-    const playerName = useAuctionStore((s) => s.playerName);
-    const joinCode = useAuctionStore((s) => s.joinCode);
-    const selectedMode = useAuctionStore((s) => s.selectedMode);
-    const selectedRetPlan = useAuctionStore((s) => s.selectedRetPlan);
-    const openRooms = useAuctionStore((s) => s.openRooms);
-    const theme = useAuctionStore((s) => s.theme);
+// ==================== 1. HOME SCREEN ====================
+export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
+    const store = useAuctionStore() as any;
 
-    const setPlayerName = useAuctionStore((s) => s.setPlayerName);
-    const setJoinCode = useAuctionStore((s) => s.setJoinCode);
-    const setSelectedMode = useAuctionStore((s) => s.setSelectedMode);
-    const setSelectedRetPlan = useAuctionStore((s) => s.setSelectedRetPlan);
-    const createRoom = useAuctionStore((s) => s.createRoom);
-    const joinRoom = useAuctionStore((s) => s.joinRoom);
-    const refreshOpenRooms = useAuctionStore((s) => s.refreshOpenRooms);
-    const cycleTheme = useAuctionStore((s) => s.cycleTheme);
+    const [localName, setLocalName] = useState<string>(
+        () =>
+            store.myName ||
+            store.playerName ||
+            store.name ||
+            localStorage.getItem('ipl_player_name') ||
+            ''
+    );
+    const [roomName, setRoomName] = useState('IPL Mega Auction 2027');
+    const [mode, setMode] = useState<RoomMode>('ai');
+    const [bidSec, setBidSec] = useState(8);
+    const [joinCode, setJoinCode] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [localError, setLocalError] = useState<string | null>(null);
 
-    const themeLabel =
-        THEMES.find((t) => t.id === theme)?.label ?? THEMES[0].label;
+    const isLoading = Boolean(busy || store.loading);
+    const activeError: string | null = localError || store.error || null;
+
+    const syncFormToStore = (cleanName: string, cleanCode = '') => {
+        try {
+            localStorage.setItem('ipl_player_name', cleanName);
+        } catch {
+            // ignore storage errors
+        }
+        (useAuctionStore as any).setState({
+            myName: cleanName,
+            playerName: cleanName,
+            name: cleanName,
+            roomName: roomName.trim() || 'IPL Mega Auction 2027',
+            mode,
+            ai_enabled: mode === 'ai',
+            late_join: true,
+            bidSec,
+            bid_sec: bidSec,
+            joinCode: cleanCode,
+            code: cleanCode,
+        });
+    };
+
+    const handleCreate = async () => {
+        const cleanName = localName.trim();
+        if (!cleanName) return;
+        setLocalError(null);
+        setBusy(true);
+        try {
+            audio.click();
+            syncFormToStore(cleanName);
+            await store.createRoom();
+        } catch (err: any) {
+            setLocalError(err?.message || 'Failed to create room');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleJoin = async () => {
+        const cleanName = localName.trim();
+        const cleanCode = joinCode.trim().toUpperCase();
+        if (!cleanName || cleanCode.length < 4) return;
+        setLocalError(null);
+        setBusy(true);
+        try {
+            audio.click();
+            syncFormToStore(cleanName, cleanCode);
+            if (typeof store.joinRoom === 'function' && store.joinRoom.length > 0) {
+                await store.joinRoom(cleanCode);
+            } else {
+                await store.joinRoom();
+            }
+        } catch (err: any) {
+            setLocalError(err?.message || 'Failed to join room');
+        } finally {
+            setBusy(false);
+        }
+    };
 
     return (
-        <div className="space-y-3 pb-6">
-            <div className="app-card-accent rounded-2xl p-4 text-center">
-                <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="rounded-full border border-amber-400/50 bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-extrabold tracking-wider text-amber-300">
-                        ★ BROADCAST v2 EDITION ★
-                    </span>
-                    <button
-                        type="button"
-                        onClick={cycleTheme}
-                        className="app-soft inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold active:scale-95"
-                    >
-                        <Palette className="h-3.5 w-3.5" />
-                        {themeLabel}
-                    </button>
+        <div className="mx-auto max-w-xl space-y-4 p-3 pb-10">
+            <div className="app-card space-y-4 rounded-2xl border border-amber-500/30 p-4">
+                <div className="space-y-1">
+                    <h1 className="text-xl font-black tracking-tight text-amber-300">
+                        IPL Mega Auction 2027
+                    </h1>
+                    <p className="text-xs text-[var(--text-muted)]">
+                        Play with friends online while AI actively controls all remaining
+                        franchises—friends can also join mid-auction and take over AI teams.
+                    </p>
                 </div>
 
-                <h1 className="font-display text-4xl leading-none font-bold tracking-wide text-amber-400">
-                    🏏 IPL MEGA AUCTION
-                </h1>
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                    Mode 1 • Mode 2 (RTM) • Online vs AI • Offline vs AI
-                </p>
-            </div>
-
-            <div className="app-card space-y-3 rounded-2xl p-3.5">
-                <input
-                    type="text"
-                    value={playerName}
-                    placeholder="Your Name"
-                    onChange={(e) => setPlayerName(e.target.value)}
-                    className="app-soft w-full rounded-xl px-3 py-2.5 text-sm font-semibold outline-none focus:border-amber-400"
-                />
-
-                <div>
-                    <div className="mb-1.5 text-xs font-bold text-[var(--text-muted)]">
-                        Choose Multiplayer Mode
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        {MODE_CARDS.map((m) => {
-                            const active = selectedMode === m.key;
-                            return (
-                                <button
-                                    key={m.key}
-                                    type="button"
-                                    onClick={() => setSelectedMode(m.key)}
-                                    className={`rounded-xl border-2 p-2.5 text-left transition active:scale-[0.98] ${active
-                                            ? 'border-amber-400 bg-amber-400/15 shadow-sm'
-                                            : 'border-[var(--border-subtle)] bg-[var(--surface-soft)]'
-                                        }`}
-                                >
-                                    <div className="text-xs font-extrabold">{m.title}</div>
-                                    <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                                        {m.desc}
-                                    </div>
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                {selectedMode === 'm2' && (
-                    <div>
-                        <div className="mb-1.5 text-xs font-bold text-[var(--text-muted)]">
-                            Retention &amp; RTM Slab Option
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                            {(Object.keys(RET_PLANS) as RetentionPlanKey[]).map((key) => {
-                                const active = selectedRetPlan === key;
-                                return (
-                                    <button
-                                        key={key}
-                                        type="button"
-                                        onClick={() => setSelectedRetPlan(key)}
-                                        className={`rounded-lg px-2.5 py-1.5 text-xs font-bold active:scale-95 ${active
-                                                ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950'
-                                                : 'app-soft text-[var(--text-main)]'
-                                            }`}
-                                    >
-                                        {RET_PLANS[key].label}
-                                    </button>
-                                );
-                            })}
-                        </div>
+                {activeError && (
+                    <div className="rounded-xl border border-red-500/50 bg-red-950/60 px-3 py-2 text-xs font-semibold text-red-200">
+                        {activeError}
                     </div>
                 )}
 
-                <button
-                    type="button"
-                    onClick={() => void createRoom()}
-                    className="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 py-3.5 text-base font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 active:scale-[0.98]"
-                >
-                    Create Room
-                </button>
-
-                <div className="flex items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
+                <div>
+                    <label className="mb-1 block text-xs font-bold text-amber-200">
+                        Your Manager Name
+                    </label>
                     <input
                         type="text"
+                        value={localName}
+                        onChange={(e) => setLocalName(e.target.value)}
+                        placeholder="Enter your name (e.g. Afsal)"
+                        className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-sm font-semibold text-white outline-none focus:border-amber-400"
+                    />
+                </div>
+
+                <div className="space-y-2">
+                    <label className="block text-xs font-bold text-amber-200">
+                        Select Auction Mode
+                    </label>
+
+                    <button
+                        type="button"
+                        onClick={() => setMode('ai')}
+                        className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition ${mode === 'ai'
+                                ? 'border-emerald-400 bg-emerald-950/45 ring-1 ring-emerald-400/50'
+                                : 'border-white/10 bg-black/30 hover:border-white/25'
+                            }`}
+                    >
+                        <Bot className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                        <div>
+                            <div className="flex items-center gap-2 text-sm font-extrabold text-white">
+                                Online vs AI Mode (Friends + AI)
+                                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                    RECOMMENDED
+                                </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                                Play solo or with friends (e.g., 4 friends + 6 active AI
+                                teams). Unclaimed teams are controlled by AI and friends can
+                                join mid-auction to take them over.
+                            </p>
+                        </div>
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setMode('m1')}
+                            className={`flex items-start gap-2 rounded-xl border p-2.5 text-left transition ${mode === 'm1'
+                                    ? 'border-amber-400 bg-amber-500/15'
+                                    : 'border-white/10 bg-black/30 hover:border-white/25'
+                                }`}
+                        >
+                            <Users className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                            <div>
+                                <div className="text-xs font-extrabold text-white">
+                                    Classic Online
+                                </div>
+                                <div className="text-[10px] text-[var(--text-muted)]">
+                                    Human players only
+                                </div>
+                            </div>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setMode('m2')}
+                            className={`flex items-start gap-2 rounded-xl border p-2.5 text-left transition ${mode === 'm2'
+                                    ? 'border-amber-400 bg-amber-500/15'
+                                    : 'border-white/10 bg-black/30 hover:border-white/25'
+                                }`}
+                        >
+                            <Shield className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                            <div>
+                                <div className="text-xs font-extrabold text-white">
+                                    Retention + RTM
+                                </div>
+                                <div className="text-[10px] text-[var(--text-muted)]">
+                                    Retain &amp; RTM rules
+                                </div>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                    <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[var(--text-muted)]">
+                            Room Title
+                        </label>
+                        <input
+                            type="text"
+                            value={roomName}
+                            onChange={(e) => setRoomName(e.target.value)}
+                            className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs font-semibold text-white outline-none focus:border-amber-400"
+                        />
+                    </div>
+
+                    <div>
+                        <label className="mb-1 block text-[11px] font-bold text-[var(--text-muted)]">
+                            Bid Timer
+                        </label>
+                        <select
+                            value={bidSec}
+                            onChange={(e) => setBidSec(Number(e.target.value))}
+                            className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs font-semibold text-white outline-none focus:border-amber-400"
+                        >
+                            <option value={5}>5 Seconds (Fast)</option>
+                            <option value={8}>8 Seconds (Balanced)</option>
+                            <option value={10}>10 Seconds (Standard)</option>
+                            <option value={15}>15 Seconds (Relaxed)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <button
+                    type="button"
+                    disabled={!localName.trim() || isLoading}
+                    onClick={handleCreate}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 py-3 text-sm font-black text-slate-950 shadow-lg transition active:scale-95 disabled:opacity-40"
+                >
+                    <Sparkles className="h-4 w-4" />
+                    {isLoading ? 'Creating Room...' : 'Create Auction Room'}
+                </button>
+            </div>
+
+            {/* Join Existing Room (Lobby or Mid-Auction) */}
+            <div className="app-card space-y-2.5 rounded-2xl border border-white/15 p-4">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-white">
+                    <UserPlus className="h-4 w-4 text-emerald-400" />
+                    Join Friend&apos;s Room (Lobby or Live Mid-Auction)
+                </div>
+                <div className="flex gap-2">
+                    <input
+                        type="text"
+                        maxLength={6}
                         value={joinCode}
-                        placeholder="Room code (e.g. A1B2C)"
-                        onChange={(e) => setJoinCode(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter') void joinRoom();
-                        }}
-                        className="app-soft flex-1 rounded-xl px-3 py-2.5 text-sm font-bold uppercase outline-none focus:border-amber-400"
+                        onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                        placeholder="ROOM CODE"
+                        className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 font-mono text-sm font-black uppercase tracking-widest text-amber-300 outline-none focus:border-emerald-400"
                     />
                     <button
                         type="button"
-                        onClick={() => void joinRoom()}
-                        className="rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-5 py-2.5 text-sm font-extrabold text-slate-950 active:scale-95"
+                        disabled={!localName.trim() || joinCode.trim().length < 4 || isLoading}
+                        onClick={handleJoin}
+                        className="shrink-0 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-black text-slate-950 transition active:scale-95 disabled:opacity-40"
                     >
                         Join
                     </button>
                 </div>
+            </div>
+
+            {/* Offline / Practice Quick Launchers */}
+            <div className="grid grid-cols-2 gap-2">
+                <button
+                    type="button"
+                    onClick={() => {
+                        audio.click();
+                        if (onOpenOfflineAi) {
+                            onOpenOfflineAi();
+                        } else {
+                            store.startOfflineAi?.() ?? store.setScreen?.('offline_ai');
+                        }
+                    }}
+                    className="app-soft rounded-xl border border-white/10 p-3 text-left text-xs font-bold text-slate-200 hover:border-amber-400/40"
+                >
+                    📴 Offline vs AI Mode
+                    <div className="mt-0.5 text-[10px] font-normal text-[var(--text-muted)]">
+                        100% local without internet
+                    </div>
+                </button>
 
                 <button
                     type="button"
                     onClick={() => {
                         audio.click();
-                        onOpenOfflineAi();
+                        store.startPractice?.() ?? store.setScreen?.('practice');
                     }}
-                    className="app-soft flex w-full items-center justify-center gap-1.5 rounded-xl border-amber-400/40 py-2.5 text-xs font-extrabold text-amber-300 active:scale-[0.98]"
+                    className="app-soft rounded-xl border border-white/10 p-3 text-left text-xs font-bold text-slate-200 hover:border-amber-400/40"
                 >
-                    <WifiOff className="h-3.5 w-3.5" />
-                    Offline vs AI Mode (10 Teams or 3 Teams • No Internet Needed)
+                    🎯 Solo Practice Room
+                    <div className="mt-0.5 text-[10px] font-normal text-[var(--text-muted)]">
+                        Test bidding &amp; squad rules
+                    </div>
                 </button>
-            </div>
-
-            {/* Live Open Rooms */}
-            <div className="app-card rounded-2xl p-3.5">
-                <div className="mb-2 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                        <span className="text-sm font-extrabold">Live Open Rooms</span>
-                        <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-400">
-                            {openRooms.length}
-                        </span>
-                    </div>
-                    <button
-                        type="button"
-                        onClick={() => void refreshOpenRooms()}
-                        className="app-soft rounded-lg p-1.5 active:scale-95"
-                    >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                    </button>
-                </div>
-
-                {openRooms.length === 0 ? (
-                    <p className="text-xs text-[var(--text-muted)]">
-                        No open rooms right now — create one above!
-                    </p>
-                ) : (
-                    <div className="space-y-1.5">
-                        {openRooms.map((r) => (
-                            <div
-                                key={r.code}
-                                className="app-soft flex items-center gap-2 rounded-xl px-3 py-2 text-xs"
-                            >
-                                <span className="font-extrabold tracking-wider text-amber-400">
-                                    {r.code}
-                                </span>
-                                <span className="flex-1 truncate text-[var(--text-muted)]">
-                                    {r.mode === 'ai' ? '🤖 Online+AI' : r.mode} · {r.status} ·
-                                    host {r.host} · {r.free} free
-                                </span>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setJoinCode(r.code);
-                                        void joinRoom(r.code);
-                                    }}
-                                    className="rounded-lg bg-amber-400 px-3 py-1 font-extrabold text-slate-950 active:scale-95"
-                                >
-                                    Join
-                                </button>
-                            </div>
-                        ))}
-                    </div>
-                )}
             </div>
         </div>
     );
 }
 
+// ==================== 2. LOBBY SCREEN ====================
 export function LobbyScreen() {
-    const uid = useAuctionStore((s) => s.uid);
+    const store = useAuctionStore() as any;
     const room = useAuctionStore((s) => s.room);
     const members = useAuctionStore((s) => s.members);
-    const isHost = useAuctionStore((s) => s.isHost);
+    const uid = useAuctionStore((s) => s.uid);
     const pickTeam = useAuctionStore((s) => s.pickTeam);
     const startAuction = useAuctionStore((s) => s.startAuction);
+    const leaveRoom = useAuctionStore((s) => s.leaveRoom);
 
-    const activeMembers = members.filter((m) => !m.removed);
-    const isAiRoom = room?.mode === 'ai' || Boolean(room?.ai_enabled);
-    const humanCount = activeMembers.filter((m) => m.team).length;
-    const aiCount = TEAMS.length - humanCount;
-
-    return (
-        <div className="app-card space-y-3 rounded-2xl p-3.5">
-            <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-extrabold">Pick Your Franchise</span>
-                {isAiRoom && (
-                    <span className="rounded-full border border-amber-400/50 bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-300">
-                        👤 {humanCount} Online + 🤖 {aiCount} AI
-                    </span>
-                )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-                {TEAMS.map((team) => {
-                    const owner = activeMembers.find((m) => m.team === team);
-                    const takenByOther = Boolean(owner && owner.uid !== uid);
-                    const isMine = owner?.uid === uid;
-                    return (
-                        <button
-                            key={team}
-                            type="button"
-                            disabled={takenByOther}
-                            onClick={() => void pickTeam(team)}
-                            style={{ backgroundColor: TEAM_COLORS[team] }}
-                            className={`rounded-xl px-2 py-3 text-center text-white shadow-md transition active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 ${isMine ? 'ring-2 ring-amber-300 ring-offset-2 ring-offset-[#08122b]' : ''
-                                }`}
-                        >
-                            <div className="text-sm font-extrabold tracking-wide">{team}</div>
-                            <div className="mt-0.5 truncate text-[11px] opacity-90">
-                                {owner ? owner.name : isAiRoom ? '🤖 AI Bot' : 'Open'}
-                            </div>
-                        </button>
-                    );
-                })}
-            </div>
-
-            <p className="text-xs text-[var(--text-muted)]">
-                Online ({activeMembers.length}):{' '}
-                {activeMembers.map((m) => m.name).join(', ')}
-                {isAiRoom
-                    ? ` · ${humanCount} Human + ${aiCount} AI (friends can also join mid-auction & take over any AI team)`
-                    : ''}
-            </p>
-
-            {isHost() ? (
-                <button
-                    type="button"
-                    onClick={() => void startAuction()}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 py-3.5 text-base font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 active:scale-[0.98]"
-                >
-                    <Play className="h-5 w-5 fill-current" />
-                    Start {isAiRoom ? 'Online vs AI Auction' : 'Auction'}
-                </button>
-            ) : (
-                <div className="app-soft rounded-xl py-2.5 text-center text-xs font-semibold text-[var(--text-muted)]">
-                    Waiting for the host to start the auction…
-                </div>
-            )}
-        </div>
-    );
-}
-
-export function RetentionScreen() {
-    const room = useAuctionStore((s) => s.room);
-    const members = useAuctionStore((s) => s.members);
-    const playersMap = useAuctionStore((s) => s.playersMap);
-    const retention = useAuctionStore((s) => s.retention);
-    const retLock = useAuctionStore((s) => s.retLock);
-    const selectedRetPlan = useAuctionStore((s) => s.selectedRetPlan);
-
-    const getMyTeam = useAuctionStore((s) => s.getMyTeam);
-    const isHost = useAuctionStore((s) => s.isHost);
-    const setSelectedRetPlan = useAuctionStore((s) => s.setSelectedRetPlan);
-    const updateSetting = useAuctionStore((s) => s.updateSetting);
-    const retainPick = useAuctionStore((s) => s.retainPick);
-    const lockRetention = useAuctionStore((s) => s.lockRetention);
-    const finishRetentionAndStart = useAuctionStore(
-        (s) => s.finishRetentionAndStart
-    );
+    const [copied, setCopied] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [localError, setLocalError] = useState<string | null>(null);
 
     if (!room) return null;
 
-    const myTeam = getMyTeam();
-    const plan = getActivePlan(room, selectedRetPlan);
-    const slabs = plan.slabs;
-    const maxRet = slabs.length;
-    const curPlanKey = room.ret_plan || selectedRetPlan || '18_14_11_18_14_8';
+    const isLoading = Boolean(busy || store.loading);
+    const activeError: string | null = localError || store.error || null;
+    const activeMembers = members.filter((m) => !m.removed);
+    const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
+    const isHost = room.admin === uid;
+    const myMember = activeMembers.find((m) => m.uid === uid);
+    const claimedTeams = activeMembers
+        .map((m) => m.team)
+        .filter(Boolean) as TeamCode[];
+    const humanCount = claimedTeams.length;
+    const aiCount = isAiRoom ? TEAMS.length - humanCount : 0;
+    const canStart = isAiRoom ? humanCount >= 1 : humanCount >= 2;
 
-    const squad26 = myTeam
-        ? Object.values(playersMap).filter(
-            (p) => p.team26 === myTeam && p.pool === 'v2'
-        )
-        : [];
-
-    const myRetList = myTeam
-        ? retention
-            .filter((x) => x.team === myTeam && x.choice === 'retain')
-            .sort((a, b) => (a.id || 0) - (b.id || 0))
-        : [];
-
-    const locked = Boolean(myTeam && retLock.some((x) => x.team === myTeam));
-    const totalCost = myRetList.reduce(
-        (acc, _, idx) => acc + (slabs[idx] ?? slabs[slabs.length - 1]),
-        0
-    );
+    const handleCopyCode = async () => {
+        try {
+            await navigator.clipboard.writeText(room.code);
+            setCopied(true);
+            audio.click();
+            setTimeout(() => setCopied(false), 1800);
+        } catch {
+            // ignore clipboard errors
+        }
+    };
 
     return (
-        <div className="app-card space-y-3 rounded-2xl p-3.5">
-            <div>
-                <h2 className="font-display text-2xl leading-none font-bold text-amber-400">
-                    Retention Phase
-                </h2>
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                    Slab: <b className="text-amber-400">{plan.label}</b> · Locked:{' '}
-                    {retLock.map((x) => x.team).join(', ') || 'none'}
-                </p>
-            </div>
-
-            {isHost() && (
-                <div className="app-soft space-y-1.5 rounded-xl p-2.5">
-                    <div className="text-xs font-bold text-amber-400">
-                        ⚡ Host Retention Slab Option
+        <div className="mx-auto max-w-2xl space-y-4 p-3 pb-10">
+            <div className="app-card space-y-3 rounded-2xl border border-amber-500/30 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <div className="flex items-center gap-2">
+                            <h2 className="text-lg font-extrabold text-amber-300">
+                                {room.name || 'IPL Auction Room'}
+                            </h2>
+                            <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
+                                {isAiRoom
+                                    ? '🤖 Online + AI Mode'
+                                    : room.mode === 'm2'
+                                        ? '🛡️ Retention + RTM'
+                                        : '👥 Multiplayer'}
+                            </span>
+                        </div>
+                        <p className="text-xs text-[var(--text-muted)]">
+                            Share the room code so friends can join now or mid-auction
+                        </p>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                        {(Object.keys(RET_PLANS) as RetentionPlanKey[]).map((key) => (
+
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={handleCopyCode}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 font-mono text-sm font-black tracking-widest text-amber-300 active:scale-95"
+                        >
+                            {room.code}
+                            {copied ? (
+                                <Check className="h-4 w-4 text-emerald-400" />
+                            ) : (
+                                <Copy className="h-4 w-4" />
+                            )}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                audio.click();
+                                leaveRoom();
+                            }}
+                            className="rounded-xl border border-red-500/40 bg-red-950/40 p-2 text-red-300 hover:bg-red-900/50"
+                            title="Leave Room"
+                        >
+                            <LogOut className="h-4 w-4" />
+                        </button>
+                    </div>
+                </div>
+
+                {isAiRoom && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/40 px-3 py-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-extrabold text-emerald-300">
+                            <Bot className="h-4 w-4" />
+                            👤 {humanCount} Online + 🤖 {aiCount} AI Active (All 10 Teams
+                            Active)
+                        </span>
+                        <span className="text-[11px] text-emerald-200/80">
+                            Unclaimed teams bid via AI &amp; can be taken over mid-auction
+                        </span>
+                    </div>
+                )}
+
+                {activeError && (
+                    <div className="rounded-xl border border-red-500/50 bg-red-950/60 px-3 py-2 text-xs font-semibold text-red-200">
+                        {activeError}
+                    </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {TEAMS.map((team) => {
+                        const owner = activeMembers.find((m) => m.team === team);
+                        const isMine = owner?.uid === uid;
+                        const isAiControlled = isAiRoom && !owner;
+
+                        return (
                             <button
-                                key={key}
+                                key={team}
                                 type="button"
-                                onClick={() => {
-                                    setSelectedRetPlan(key);
-                                    void updateSetting('ret_plan', key);
+                                disabled={Boolean(owner) || isLoading}
+                                onClick={async () => {
+                                    if (owner) return;
+                                    setLocalError(null);
+                                    setBusy(true);
+                                    try {
+                                        audio.click();
+                                        await pickTeam(team);
+                                    } catch (err: any) {
+                                        setLocalError(err?.message || 'Could not pick team');
+                                    } finally {
+                                        setBusy(false);
+                                    }
                                 }}
-                                className={`rounded-lg px-2.5 py-1 text-xs font-bold active:scale-95 ${curPlanKey === key
-                                        ? 'bg-amber-400 text-slate-950'
-                                        : 'bg-black/25 text-[var(--text-main)]'
+                                className={`flex flex-col items-start justify-between rounded-xl border p-2.5 text-left transition ${isMine
+                                        ? 'border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/50'
+                                        : owner
+                                            ? 'cursor-not-allowed border-white/10 bg-black/40 opacity-80'
+                                            : isAiControlled
+                                                ? 'border-emerald-400/45 bg-emerald-950/25 hover:border-emerald-400'
+                                                : 'border-white/15 bg-black/25 hover:border-amber-400/50'
                                     }`}
                             >
-                                {RET_PLANS[key].label}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-            )}
+                                <div className="flex w-full items-center justify-between gap-1">
+                                    <span
+                                        className="rounded px-1.5 py-0.5 text-xs font-black text-white"
+                                        style={{ backgroundColor: TEAM_COLORS[team] }}
+                                    >
+                                        {team}
+                                    </span>
+                                    {isMine ? (
+                                        <span className="text-[10px] font-extrabold text-amber-300">
+                                            YOU
+                                        </span>
+                                    ) : isAiControlled ? (
+                                        <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300">
+                                            <Bot className="h-2.5 w-2.5" />
+                                            AI ACTIVE
+                                        </span>
+                                    ) : null}
+                                </div>
 
-            <div className="app-soft grid grid-cols-2 gap-1 rounded-xl p-2.5 text-xs">
-                {members
-                    .filter((m) => m.team && !m.removed)
-                    .map((m) => {
-                        const c = retention.filter(
-                            (x) => x.team === m.team && x.choice === 'retain'
-                        ).length;
-                        const isLk = retLock.some((x) => x.team === m.team);
-                        const visible = m.team === myTeam || room.ret_visible;
-                        return (
-                            <div key={m.uid} className="truncate text-[var(--text-muted)]">
-                                <b className="text-[var(--text-main)]">{m.team}</b>:{' '}
-                                {visible ? `${c}/${maxRet} · RTM ${6 - c}` : 'hidden'}
-                                {isLk ? ' 🔒' : ''}
-                            </div>
+                                <div className="mt-1.5 w-full truncate text-[11px] font-semibold text-[var(--text-muted)]">
+                                    {TEAM_NAMES[team]}
+                                </div>
+
+                                <div className="mt-1 w-full truncate text-xs font-bold">
+                                    {owner ? (
+                                        <span className="text-sky-300">👤 {owner.name}</span>
+                                    ) : isAiControlled ? (
+                                        <span className="text-emerald-400">🤖 AI Controlled</span>
+                                    ) : (
+                                        <span className="text-slate-400">Tap to pick</span>
+                                    )}
+                                </div>
+                            </button>
                         );
                     })}
-            </div>
-
-            {myTeam ? (
-                <div className="space-y-2">
-                    <div className="text-xs font-bold">
-                        Your 2026 Squad — Retained{' '}
-                        <span className="text-amber-400">
-                            {myRetList.length}/{maxRet} (₹{totalCost} Cr)
-                        </span>{' '}
-                        · RTM Cards: <span className="text-emerald-400">{6 - myRetList.length}</span>
-                        {locked ? ' · 🔒 Locked' : ''}
-                    </div>
-
-                    <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
-                        {squad26.map((p) => {
-                            const choice = retention.find(
-                                (x) => x.team === myTeam && x.pid === p.id
-                            )?.choice;
-                            const retIdx = myRetList.findIndex((x) => x.pid === p.id);
-                            return (
-                                <div
-                                    key={p.id}
-                                    className="app-soft flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs"
-                                >
-                                    <div className="min-w-0 flex-1">
-                                        <div className="truncate font-bold">
-                                            {p.name}
-                                            {retIdx > -1 && (
-                                                <span className="ml-1 text-amber-400">
-                                                    (₹{slabs[retIdx]} Cr)
-                                                </span>
-                                            )}
-                                        </div>
-                                        <div className="text-[11px] text-[var(--text-muted)]">
-                                            {p.role}
-                                        </div>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        disabled={locked}
-                                        onClick={() => void retainPick(p.id, 'retain')}
-                                        className={`rounded-lg px-2.5 py-1.5 font-bold active:scale-95 disabled:opacity-40 ${choice === 'retain'
-                                                ? 'bg-emerald-500 text-slate-950'
-                                                : 'bg-black/25 text-[var(--text-main)]'
-                                            }`}
-                                    >
-                                        Retain
-                                    </button>
-                                    <button
-                                        type="button"
-                                        disabled={locked}
-                                        onClick={() => void retainPick(p.id, 'release')}
-                                        className={`rounded-lg px-2.5 py-1.5 font-bold active:scale-95 disabled:opacity-40 ${choice === 'release'
-                                                ? 'bg-red-500 text-white'
-                                                : 'bg-black/25 text-[var(--text-main)]'
-                                            }`}
-                                    >
-                                        Release
-                                    </button>
-                                </div>
-                            );
-                        })}
-                    </div>
-
-                    <button
-                        type="button"
-                        disabled={locked}
-                        onClick={() => void lockRetention()}
-                        className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 py-3 text-sm font-extrabold text-slate-950 active:scale-[0.98] disabled:opacity-45"
-                    >
-                        <Lock className="h-4 w-4" />
-                        {locked ? 'Choices Locked' : 'Lock My Choices'}
-                    </button>
                 </div>
-            ) : (
-                <p className="text-xs text-[var(--text-muted)]">
-                    Spectating the retention phase…
-                </p>
-            )}
 
-            {isHost() && (
-                <button
-                    type="button"
-                    onClick={() => void finishRetentionAndStart()}
-                    className="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 py-3.5 text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/25 active:scale-[0.98]"
-                >
-                    Finish Retention → Start Mega Auction
-                </button>
-            )}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <div className="text-xs text-[var(--text-muted)]">
+                        Online in room ({activeMembers.length}):{' '}
+                        <span className="font-bold text-white">
+                            {activeMembers.map((m) => m.name).join(', ')}
+                        </span>
+                    </div>
+
+                    {isHost ? (
+                        <button
+                            type="button"
+                            disabled={!canStart || isLoading}
+                            onClick={async () => {
+                                setLocalError(null);
+                                setBusy(true);
+                                try {
+                                    audio.click();
+                                    await startAuction();
+                                } catch (err: any) {
+                                    setLocalError(err?.message || 'Failed to start auction');
+                                } finally {
+                                    setBusy(false);
+                                }
+                            }}
+                            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-sm font-black text-slate-950 shadow-lg transition active:scale-95 disabled:opacity-40"
+                        >
+                            <Play className="h-4 w-4 fill-current" />
+                            {myMember?.team
+                                ? `Start Auction (${humanCount} Online${isAiRoom ? ` + ${aiCount} AI` : ''
+                                })`
+                                : 'Pick Your Team First'}
+                        </button>
+                    ) : (
+                        <div className="rounded-xl bg-black/35 px-3 py-2 text-xs font-bold text-amber-300">
+                            Waiting for host to start the auction...
+                        </div>
+                    )}
+                </div>
+            </div>
         </div>
     );
 }
+
+// ==================== 3. RETENTION SCREEN ====================
+export function RetentionScreen() {
+    const store = useAuctionStore() as any;
+    const room = useAuctionStore((s) => s.room);
+    const uid = useAuctionStore((s) => s.uid);
+    const roomPlayers = useAuctionStore((s) => s.roomPlayers);
+    const roomTeams = useAuctionStore((s) => s.roomTeams);
+    const getMyTeam = useAuctionStore((s) => s.getMyTeam);
+    const leaveRoom = useAuctionStore((s) => s.leaveRoom);
+
+    const [query, setQuery] = useState('');
+
+    if (!room) return null;
+
+    const playersList: Player[] = Array.isArray(store.players)
+        ? store.players
+        : Array.isArray(store.allPlayers)
+            ? store.allPlayers
+            : [];
+
+    const myTeam = getMyTeam();
+    const isHost = room.admin === uid;
+    const myRoomTeam = roomTeams.find((rt) => rt.team === myTeam);
+    const retainedRows = roomPlayers.filter(
+        (rp) => rp.team === myTeam && rp.is_retained
+    );
+    const retainedIds = new Set(retainedRows.map((r) => r.player_id));
+
+    const teamPool = playersList.filter((p: Player) => {
+        const matchesTeam = !p.prev_team || p.prev_team === myTeam;
+        const matchesSearch =
+            !query.trim() ||
+            p.name.toLowerCase().includes(query.trim().toLowerCase());
+        return matchesTeam && matchesSearch;
+    });
+
+    return (
+        <div className="mx-auto max-w-2xl space-y-4 p-3 pb-10">
+            <div className="app-card space-y-3 rounded-2xl border border-sky-500/30 p-4">
+                <div className="flex items-center justify-between gap-2">
+                    <div>
+                        <h2 className="text-lg font-extrabold text-sky-300">
+                            Retention Phase — {myTeam ?? 'Spectator'}
+                        </h2>
+                        <p className="text-xs text-[var(--text-muted)]">
+                            Retained: {retainedRows.length}/6 • Purse:{' '}
+                            {formatCr(Number(myRoomTeam?.purse ?? 120))} • RTM Left:{' '}
+                            {myRoomTeam?.rtm_left ?? 6 - retainedRows.length}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => leaveRoom()}
+                        className="rounded-xl border border-red-500/40 bg-red-950/40 p-2 text-red-300"
+                        title="Leave Room"
+                    >
+                        <LogOut className="h-4 w-4" />
+                    </button>
+                </div>
+
+                <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search player to retain..."
+                    className="w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-sky-400"
+                />
+
+                <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                    {teamPool.slice(0, 40).map((p: Player) => {
+                        const isRetained = retainedIds.has(p.id);
+                        return (
+                            <div
+                                key={p.id}
+                                className="flex items-center justify-between rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs"
+                            >
+                                <div>
+                                    <div className="font-bold text-white">{p.name}</div>
+                                    <div className="text-[11px] text-[var(--text-muted)]">
+                                        {p.role} • {p.country} • Base {formatCr(p.base_price)}
+                                    </div>
+                                </div>
+                                {myTeam && !myRoomTeam?.ret_done && (
+                                    <button
+                                        type="button"
+                                        onClick={() => store.toggleRetention?.(p.id)}
+                                        className={`rounded-lg px-3 py-1.5 font-extrabold transition ${isRetained
+                                                ? 'bg-emerald-500 text-slate-950'
+                                                : 'border border-sky-400/50 text-sky-300 hover:bg-sky-500/20'
+                                            }`}
+                                    >
+                                        {isRetained ? 'Retained ✓' : 'Retain'}
+                                    </button>
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    {myTeam && !myRoomTeam?.ret_done && (
+                        <button
+                            type="button"
+                            onClick={() => store.lockRetention?.()}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/50 bg-sky-500/20 px-4 py-2 text-xs font-extrabold text-sky-200"
+                        >
+                            <Lock className="h-3.5 w-3.5" />
+                            Lock My Retentions
+                        </button>
+                    )}
+
+                    {isHost && (
+                        <button
+                            type="button"
+                            onClick={() =>
+                                store.startAuctionPhase?.() ?? store.startAuction?.()
+                            }
+                            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-xs font-black text-slate-950"
+                        >
+                            <Play className="h-4 w-4 fill-current" />
+                            Start Live Auction
+                        </button>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+export function HomeLobby({ onOpenOfflineAi }: HomeScreenProps = {}) {
+    const room = useAuctionStore((s) => s.room);
+    if (!room) return <HomeScreen onOpenOfflineAi={onOpenOfflineAi} />;
+    if (room.phase === 'retention') return <RetentionScreen />;
+    return <LobbyScreen />;
+}
+
+export default HomeLobby;

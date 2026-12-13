@@ -34,7 +34,7 @@ export function AiTakeoverBanner() {
         openDialog({
             mode: 'confirm',
             title: `Take Over ${team} from AI?`,
-            message: `You will inherit ${team}'s current purse (${formatCr(
+            message: `You will inherit ${team}'s live purse (${formatCr(
                 Number(rt?.purse ?? 120)
             )}) and ${count} drafted player${count === 1 ? '' : 's'}. AI will stop bidding for ${team} immediately.`,
             confirmLabel: `Claim ${team}`,
@@ -46,11 +46,11 @@ export function AiTakeoverBanner() {
     };
 
     return (
-        <div className="app-soft space-y-2 rounded-xl border-amber-400/40 px-2.5 py-2 text-xs">
+        <div className="app-soft space-y-2 rounded-xl border border-amber-400/40 px-2.5 py-2 text-xs">
             <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-extrabold text-amber-300">
                     <Bot className="h-3.5 w-3.5" />
-                    👤 {humanCount} Online + 🤖 {aiTeams.length} AI Controlled
+                    👤 {humanCount} Online + 🤖 {aiTeams.length} AI Active
                 </span>
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
                     {canTakeOver ? (
@@ -61,7 +61,7 @@ export function AiTakeoverBanner() {
                     ) : (
                         <>
                             <UserCheck className="h-3 w-3" />
-                            Friends can join &amp; claim AI
+                            Friends can join &amp; claim AI anytime
                         </>
                     )}
                 </span>
