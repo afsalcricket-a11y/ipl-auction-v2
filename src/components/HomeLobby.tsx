@@ -327,8 +327,13 @@ export function LobbyScreen() {
     const [copied, setCopied] = useState(false);
     const [busy, setBusy] = useState(false);
     const [localError, setLocalError] = useState<string | null>(null);
+    const [showRetention, setShowRetention] = useState(false);
 
     if (!room) return null;
+
+    if (showRetention && room.mode === 'm2') {
+        return <RetentionScreen />;
+    }
 
     const isLoading = Boolean(busy || store.loading);
     const activeError: string | null = localError || store.error || null;
@@ -341,7 +346,7 @@ export function LobbyScreen() {
         .filter(Boolean) as TeamCode[];
     const humanCount = claimedTeams.length;
     const aiCount = isAiRoom ? TEAMS.length - humanCount : 0;
-    const canStart = isAiRoom ? humanCount >= 1 : humanCount >= 2;
+    const canStart = humanCount >= 1;
 
     const handleCopyCode = async () => {
         try {
@@ -500,35 +505,51 @@ export function LobbyScreen() {
                         </span>
                     </div>
 
-                    {isHost ? (
-                        <button
-                            type="button"
-                            disabled={!canStart || isLoading}
-                            onClick={async () => {
-                                setLocalError(null);
-                                setBusy(true);
-                                try {
+                    <div className="flex flex-wrap items-center gap-2">
+                        {room.mode === 'm2' && myMember?.team && (
+                            <button
+                                type="button"
+                                onClick={() => {
                                     audio.click();
-                                    await startAuction();
-                                } catch (err: any) {
-                                    setLocalError(err?.message || 'Failed to start auction');
-                                } finally {
-                                    setBusy(false);
-                                }
-                            }}
-                            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-sm font-black text-slate-950 shadow-lg transition active:scale-95 disabled:opacity-40"
-                        >
-                            <Play className="h-4 w-4 fill-current" />
-                            {myMember?.team
-                                ? `Start Auction (${humanCount} Online${isAiRoom ? ` + ${aiCount} AI` : ''
-                                })`
-                                : 'Pick Your Team First'}
-                        </button>
-                    ) : (
-                        <div className="rounded-xl bg-black/35 px-3 py-2 text-xs font-bold text-amber-300">
-                            Waiting for host to start the auction...
-                        </div>
-                    )}
+                                    setShowRetention(true);
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/50 bg-sky-500/20 px-4 py-2.5 text-xs font-extrabold text-sky-200 transition active:scale-95"
+                            >
+                                <Shield className="h-3.5 w-3.5" />
+                                Retain Players
+                            </button>
+                        )}
+
+                        {isHost ? (
+                            <button
+                                type="button"
+                                disabled={!canStart || isLoading}
+                                onClick={async () => {
+                                    setLocalError(null);
+                                    setBusy(true);
+                                    try {
+                                        audio.click();
+                                        await startAuction();
+                                    } catch (err: any) {
+                                        setLocalError(err?.message || 'Failed to start auction');
+                                    } finally {
+                                        setBusy(false);
+                                    }
+                                }}
+                                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-sm font-black text-slate-950 shadow-lg transition active:scale-95 disabled:opacity-40"
+                            >
+                                <Play className="h-4 w-4 fill-current" />
+                                {myMember?.team
+                                    ? `Start Auction (${humanCount} Online${isAiRoom ? ` + ${aiCount} AI` : ''
+                                    })`
+                                    : 'Pick Your Team First'}
+                            </button>
+                        ) : (
+                            <div className="rounded-xl bg-black/35 px-3 py-2 text-xs font-bold text-amber-300">
+                                Waiting for host to start the auction...
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
         </div>
@@ -561,10 +582,11 @@ export function RetentionScreen() {
     const retainedRows = roomPlayers.filter(
         (rp) => rp.team === myTeam && rp.is_retained
     );
-    const retainedIds = new Set(retainedRows.map((r) => r.player_id));
+    const retainedIds = new Set(retainedRows.map((r) => String(r.player_id)));
 
     const teamPool = playersList.filter((p: Player) => {
-        const matchesTeam = !p.prev_team || p.prev_team === myTeam;
+        const prev = p.prev_team || p.team26 || p.cur_team;
+        const matchesTeam = !prev || prev === myTeam;
         const matchesSearch =
             !query.trim() ||
             p.name.toLowerCase().includes(query.trim().toLowerCase());
@@ -605,16 +627,16 @@ export function RetentionScreen() {
 
                 <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
                     {teamPool.slice(0, 40).map((p: Player) => {
-                        const isRetained = retainedIds.has(p.id);
+                        const isRetained = retainedIds.has(String(p.id));
                         return (
                             <div
-                                key={p.id}
+                                key={String(p.id)}
                                 className="flex items-center justify-between rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs"
                             >
                                 <div>
                                     <div className="font-bold text-white">{p.name}</div>
                                     <div className="text-[11px] text-[var(--text-muted)]">
-                                        {p.role} • {p.country} • Base {formatCr(p.base_price)}
+                                        {p.role} • {p.country} • Base {formatCr(p.base_price ?? p.base)}
                                     </div>
                                 </div>
                                 {myTeam && !myRoomTeam?.ret_done && (

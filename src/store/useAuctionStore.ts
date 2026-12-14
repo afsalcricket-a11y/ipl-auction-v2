@@ -43,6 +43,33 @@ const BACKEND_URL = (envObj.VITE_BACKEND_URL || RENDER_API_BASE).replace(/\/+$/,
 export const supabase: SupabaseClient =
     (transportLib as any).sb ?? createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+const DEFAULT_FALLBACK_PLAYERS: Player[] = [
+    { id: 1, name: 'Virat Kohli', role: 'Batter', country: 'India', base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 1, set_name: 'Marquee Set 1', team26: 'RCB', rating: 96 },
+    { id: 2, name: 'Jasprit Bumrah', role: 'Bowler (pace)', country: 'India', base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 2, set_name: 'Marquee Set 1', team26: 'MI', rating: 97 },
+    { id: 3, name: 'Rohit Sharma', role: 'Batter', country: 'India', base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 3, set_name: 'Marquee Set 1', team26: 'MI', rating: 93 },
+    { id: 4, name: 'Hardik Pandya', role: 'All-rounder', country: 'India', base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 4, set_name: 'Marquee Set 1', team26: 'MI', rating: 92 },
+    { id: 5, name: 'Suryakumar Yadav', role: 'Batter', country: 'India', base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 5, set_name: 'Marquee Set 1', team26: 'MI', rating: 94 },
+    { id: 6, name: 'MS Dhoni', role: 'WK-Batter', country: 'India', base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 6, set_name: 'Marquee Set 1', team26: 'CSK', rating: 90 },
+    { id: 7, name: 'Ruturaj Gaikwad', role: 'Batter', country: 'India', base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 7, set_name: 'Marquee Set 1', team26: 'CSK', rating: 89 },
+    { id: 8, name: 'Ravindra Jadeja', role: 'All-rounder', country: 'India', base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 8, set_name: 'Marquee Set 1', team26: 'CSK', rating: 91 },
+    { id: 9, name: 'Heinrich Klaasen', role: 'WK-Batter', country: 'South Africa', is_overseas: true, base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 9, set_name: 'Marquee Set 1', team26: 'SRH', rating: 93 },
+    { id: 10, name: 'Pat Cummins', role: 'Bowler (pace)', country: 'Australia', is_overseas: true, base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 10, set_name: 'Marquee Set 1', team26: 'SRH', rating: 92 },
+    { id: 11, name: 'Rashid Khan', role: 'Bowler (spin)', country: 'Afghanistan', is_overseas: true, base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 11, set_name: 'Marquee Set 1', team26: 'GT', rating: 95 },
+    { id: 12, name: 'Shubman Gill', role: 'Batter', country: 'India', base: 2, base_price: 2, set_no: 1, set_order: 1, order_no: 12, set_name: 'Marquee Set 1', team26: 'GT', rating: 91 },
+    { id: 13, name: 'Sanju Samson', role: 'WK-Batter', country: 'India', base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 13, set_name: 'Marquee Set 2', team26: 'RR', rating: 90 },
+    { id: 14, name: 'Yashasvi Jaiswal', role: 'Batter', country: 'India', base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 14, set_name: 'Marquee Set 2', team26: 'RR', rating: 91 },
+    { id: 15, name: 'Rishabh Pant', role: 'WK-Batter', country: 'India', base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 15, set_name: 'Marquee Set 2', team26: 'LSG', rating: 92 },
+    { id: 16, name: 'Nicholas Pooran', role: 'WK-Batter', country: 'West Indies', is_overseas: true, base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 16, set_name: 'Marquee Set 2', team26: 'LSG', rating: 91 },
+    { id: 17, name: 'Shreyas Iyer', role: 'Batter', country: 'India', base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 17, set_name: 'Marquee Set 2', team26: 'PBKS', rating: 89 },
+    { id: 18, name: 'Arshdeep Singh', role: 'Bowler (pace)', country: 'India', base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 18, set_name: 'Marquee Set 2', team26: 'PBKS', rating: 90 },
+    { id: 19, name: 'Sunil Narine', role: 'All-rounder', country: 'West Indies', is_overseas: true, base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 19, set_name: 'Marquee Set 2', team26: 'KKR', rating: 92 },
+    { id: 20, name: 'Andre Russell', role: 'All-rounder', country: 'West Indies', is_overseas: true, base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 20, set_name: 'Marquee Set 2', team26: 'KKR', rating: 91 },
+    { id: 21, name: 'KL Rahul', role: 'WK-Batter', country: 'India', base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 21, set_name: 'Marquee Set 2', team26: 'DC', rating: 90 },
+    { id: 22, name: 'Axar Patel', role: 'All-rounder', country: 'India', base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 22, set_name: 'Marquee Set 2', team26: 'DC', rating: 89 },
+    { id: 23, name: 'Kuldeep Yadav', role: 'Bowler (spin)', country: 'India', base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 23, set_name: 'Marquee Set 2', team26: 'DC', rating: 90 },
+    { id: 24, name: 'Trent Boult', role: 'Bowler (pace)', country: 'New Zealand', is_overseas: true, base: 2, base_price: 2, set_no: 2, set_order: 2, order_no: 24, set_name: 'Marquee Set 2', team26: 'MI', rating: 90 },
+];
+
 export function getActivePlan(room?: Room | null, selectedPlan?: RetentionPlanKey): RetentionPlan {
     const key: RetentionPlanKey =
         (room?.ret_plan && RET_PLANS[room.ret_plan] ? room.ret_plan : undefined) ||
@@ -366,10 +393,10 @@ function normalizePlayer(raw: any, idx = 0): Player {
                 : Boolean(raw.country && String(raw.country).toLowerCase() !== 'india'),
         base: baseVal,
         base_price: baseVal,
-        set_no: Number(raw.set_no ?? 1),
-        set_order: Number(raw.set_order ?? raw.order_no ?? idx + 1),
+        set_no: Number(raw.set_no ?? raw.set_order ?? 1),
+        set_order: Number(raw.set_order ?? raw.set_no ?? raw.order_no ?? idx + 1),
         order_no: Number(raw.order_no ?? raw.set_order ?? idx + 1),
-        set_name: raw.set_name ?? `Set ${raw.set_no ?? 1}`,
+        set_name: raw.set_name ?? `Set ${raw.set_order ?? raw.set_no ?? 1}`,
     };
 }
 
@@ -624,6 +651,24 @@ let activeChannel: RealtimeChannel | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 const THEMES = ['dark', 'broadcast', 'midnight', 'emerald'];
 
+async function loadNormalizedCatalog(): Promise<Player[]> {
+    try {
+        const { data } = await supabase.from('players').select('*').limit(1000);
+        if (Array.isArray(data) && data.length > 0) {
+            return data
+                .map((row, i) => normalizePlayer(row, i))
+                .sort(
+                    (a, b) =>
+                        (a.set_order ?? a.set_no ?? 1) - (b.set_order ?? b.set_no ?? 1) ||
+                        Number(b.base ?? 0) - Number(a.base ?? 0)
+                );
+        }
+    } catch {
+        // fall through to built-in catalog
+    }
+    return DEFAULT_FALLBACK_PLAYERS;
+}
+
 export const useAuctionStore = create<AuctionStore>((set, get) => ({
     uid: getOrCreateUid(),
     myName: getSavedName(),
@@ -834,23 +879,12 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
     init: async () => {
         set({ booting: true, bootStep: 'Loading player pool...' });
         try {
-            try {
-                const { data } = await supabase
-                    .from('players')
-                    .select('*')
-                    .order('set_no', { ascending: true })
-                    .order('base_price', { ascending: false });
-                if (Array.isArray(data) && data.length > 0) {
-                    const normalized = data.map((row, i) => normalizePlayer(row, i));
-                    const map: Record<string, Player> = {};
-                    for (const p of normalized) {
-                        map[String(p.id)] = p;
-                    }
-                    set({ players: normalized, allPlayers: normalized, playersMap: map });
-                }
-            } catch {
-                // ignore catalog load failure
+            const normalized = await loadNormalizedCatalog();
+            const map: Record<string, Player> = {};
+            for (const p of normalized) {
+                map[String(p.id)] = p;
             }
+            set({ players: normalized, allPlayers: normalized, playersMap: map });
 
             set({ bootStep: 'Syncing server clock...' });
             await get().syncServerTime();
@@ -1058,6 +1092,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             }
 
             const teamRows = TEAMS.map((team) => ({
+                room: newCode,
                 room_code: newCode,
                 team,
                 purse: 120,
@@ -1070,12 +1105,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
             let catalog = get().players;
             if (!catalog.length) {
-                const { data: pData } = await supabase
-                    .from('players')
-                    .select('*')
-                    .order('set_no', { ascending: true })
-                    .order('base_price', { ascending: false });
-                catalog = (pData ?? []).map((r, i) => normalizePlayer(r, i));
+                catalog = await loadNormalizedCatalog();
                 const map: Record<string, Player> = {};
                 for (const p of catalog) map[String(p.id)] = p;
                 set({ players: catalog, allPlayers: catalog, playersMap: map });
@@ -1083,13 +1113,14 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
             if (catalog.length > 0) {
                 const rpRows = catalog.map((p, idx) => ({
+                    room: newCode,
                     room_code: newCode,
-                    pid: String(p.id),
+                    pid: p.id,
                     player_id: String(p.id),
                     team: null,
                     price: 0,
                     sold_price: 0,
-                    status: 'upcoming',
+                    status: 'pending',
                     is_retained: false,
                     is_rtm: false,
                     set_no: p.set_no ?? 1,
@@ -1363,7 +1394,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         if (existing) {
             await supabase
                 .from('room_players')
-                .update({ team: null, status: 'upcoming', is_retained: false, price: 0, sold_price: 0 })
+                .update({ team: null, status: 'pending', is_retained: false, price: 0, sold_price: 0 })
                 .eq('room_code', room.code)
                 .eq('player_id', pidStr);
 
