@@ -32,8 +32,7 @@ import {
 } from '../types/auction';
 
 const FALLBACK_SUPABASE_URL = 'https://bunbqappmhcuzyyjvrpv.supabase.co';
-const FALLBACK_SUPABASE_KEY =
-    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJ1bmJxYXBwbWhjdXp5eWp2cnB2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjI4NjI2ODIsImV4cCI6MjA3ODQzODY4Mn0.3j-x_zB4T6p8L6Y4fW3k_8Q8n4X7x2s9J2h1Y8v7K4M';
+const FALLBACK_SUPABASE_KEY = 'sb_publishable_Vk_N_FRdKWzNxrIQnWraOg_t5OJkzs8';
 const RENDER_API_BASE = 'https://ipl-auction-27.onrender.com';
 
 const envObj = ((import.meta as any).env ?? {}) as Record<string, string | undefined>;
@@ -41,9 +40,8 @@ const SUPABASE_URL = envObj.VITE_SUPABASE_URL || FALLBACK_SUPABASE_URL;
 const SUPABASE_ANON_KEY = envObj.VITE_SUPABASE_ANON_KEY || FALLBACK_SUPABASE_KEY;
 const BACKEND_URL = (envObj.VITE_BACKEND_URL || RENDER_API_BASE).replace(/\/+$/, '');
 
-export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-// ==================== EXPORTED PURE HELPERS ====================
+export const supabase: SupabaseClient =
+    (transportLib as any).sb ?? createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 export function getActivePlan(room?: Room | null, selectedPlan?: RetentionPlanKey): RetentionPlan {
     const key: RetentionPlanKey =
         (room?.ret_plan && RET_PLANS[room.ret_plan] ? room.ret_plan : undefined) ||
