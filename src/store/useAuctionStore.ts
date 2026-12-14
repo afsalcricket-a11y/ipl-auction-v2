@@ -42,6 +42,7 @@ const BACKEND_URL = (envObj.VITE_BACKEND_URL || RENDER_API_BASE).replace(/\/+$/,
 
 export const supabase: SupabaseClient =
     (transportLib as any).sb ?? createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
 export function getActivePlan(room?: Room | null, selectedPlan?: RetentionPlanKey): RetentionPlan {
     const key: RetentionPlanKey =
         (room?.ret_plan && RET_PLANS[room.ret_plan] ? room.ret_plan : undefined) ||
@@ -201,13 +202,13 @@ export function getTeamCounts(
         }
 
         const r = (p.role || '').toUpperCase();
-        if (r === 'BAT') counts.bat++;
-        else if (r === 'BOWL') counts.bowl++;
-        else if (r === 'AR') counts.ar++;
-        else if (r === 'WK') counts.wk++;
+        if (r === 'BAT' || r === 'BATTER') counts.bat++;
+        else if (r === 'BOWL' || r.startsWith('BOWLER')) counts.bowl++;
+        else if (r === 'AR' || r === 'ALL-ROUNDER') counts.ar++;
+        else if (r === 'WK' || r === 'WK-BATTER') counts.wk++;
 
-        const bowlType = String((p as any).bowl_type ?? (p as any).style ?? '').toLowerCase();
-        if (r === 'BOWL' || r === 'AR') {
+        const bowlType = String((p as any).bowl_type ?? (p as any).style ?? p.role ?? '').toLowerCase();
+        if (r === 'BOWL' || r.startsWith('BOWLER') || r === 'AR' || r === 'ALL-ROUNDER') {
             if (bowlType.includes('spin') || bowlType.includes('orthodox') || bowlType.includes('leg')) {
                 counts.spin++;
             } else {
@@ -273,8 +274,12 @@ export function rateTeam(
         const r = Number(p?.rating ?? 78);
         totalRating += r;
         const role = (p?.role || '').toUpperCase();
-        if (role === 'BAT' || role === 'WK' || role === 'AR') batSum += r;
-        if (role === 'BOWL' || role === 'AR') bowlSum += r;
+        if (role === 'BAT' || role === 'BATTER' || role === 'WK' || role === 'WK-BATTER' || role === 'AR' || role === 'ALL-ROUNDER') {
+            batSum += r;
+        }
+        if (role === 'BOWL' || role.startsWith('BOWLER') || role === 'AR' || role === 'ALL-ROUNDER') {
+            bowlSum += r;
+        }
     });
 
     const avg = ids.size > 0 ? totalRating / ids.size : 0;
@@ -387,6 +392,7 @@ function normalizeRoom(raw: any): Room {
     const endsAt = raw.ends_at ?? raw.bid_end ?? null;
     return {
         ...raw,
+        name: raw.name ?? raw.title ?? 'IPL Auction Room',
         cur,
         cur_player: cur !== null && cur !== undefined ? String(cur) : null,
         bid,
@@ -881,7 +887,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
     },
 
     refreshRoom: async (codeArg) => {
-        const targetCode = (codeArg || get().room?.code || '').trim().toUpperCase();
+        const targetCode = (codeArg || get().room?.code || get().code || '').trim().toUpperCase();
         if (!targetCode) return;
 
         const [roomRes, memRes, teamRes, rpRes, chatRes, tradeRes, retRes, lockRes] =
@@ -906,7 +912,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             ]);
 
         if (!roomRes.data) {
-            set({ room: null });
+            set({ room: null, code: '' });
             return;
         }
 
@@ -921,6 +927,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         })) as ChatMessage[];
 
         set({
+            code: normRoom.code,
             room: normRoom,
             members: membersList,
             onlineUids: membersList.filter((m) => !m.removed).map((m) => m.uid),
@@ -935,7 +942,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             chat: chatList,
             messages: chatList,
             trades: (tradeRes.data ?? []) as Trade[],
-            connectionStatus: 'connected',
+            connectionStatus: 'live',
         });
     },
 
@@ -1026,6 +1033,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 .insert({
                     code: newCode,
                     name: chosenRoomName,
+                    title: chosenRoomName,
                     admin: state.uid,
                     mode: chosenMode,
                     ai_enabled: isAi,
@@ -1033,9 +1041,13 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     bid_sec: chosenBidSec,
                     status: 'lobby',
                     phase: chosenMode === 'm2' ? 'retention' : 'auction',
+                    cur: null,
                     cur_player: null,
+                    bid: 0,
                     cur_bid: 0,
+                    bidder: null,
                     cur_team: null,
+                    ends_at: null,
                     bid_end: null,
                 })
                 .select()
@@ -1049,10 +1061,12 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 room_code: newCode,
                 team,
                 purse: 120,
+                rtm: chosenMode === 'm2' ? 6 : 0,
                 rtm_left: chosenMode === 'm2' ? 6 : 0,
                 ret_done: chosenMode !== 'm2',
             }));
-            await supabase.from('room_teams').insert(teamRows);
+            const { error: teamErr } = await supabase.from('room_teams').insert(teamRows);
+            if (teamErr) throw new Error(`room_teams: ${teamErr.message}`);
 
             let catalog = get().players;
             if (!catalog.length) {
@@ -1070,8 +1084,10 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             if (catalog.length > 0) {
                 const rpRows = catalog.map((p, idx) => ({
                     room_code: newCode,
+                    pid: String(p.id),
                     player_id: String(p.id),
                     team: null,
+                    price: 0,
                     sold_price: 0,
                     status: 'upcoming',
                     is_retained: false,
@@ -1079,10 +1095,11 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     set_no: p.set_no ?? 1,
                     order_no: p.order_no ?? idx + 1,
                 }));
-                await supabase.from('room_players').insert(rpRows);
+                const { error: rpErr } = await supabase.from('room_players').insert(rpRows);
+                if (rpErr) throw new Error(`room_players: ${rpErr.message}`);
             }
 
-            await supabase.from('room_members').insert({
+            const { error: memErr } = await supabase.from('room_members').insert({
                 room_code: newCode,
                 uid: state.uid,
                 name: cleanName,
@@ -1090,6 +1107,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 is_admin: true,
                 removed: false,
             });
+            if (memErr) throw new Error(`room_members: ${memErr.message}`);
 
             try {
                 localStorage.setItem('ipl_room_code', newCode);
@@ -1097,6 +1115,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 // ignore
             }
 
+            set({ code: newCode });
             await get().refreshRoom(newCode);
             get().subscribeRoom(newCode);
         } catch (err: any) {
@@ -1180,6 +1199,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 // ignore
             }
 
+            set({ code: cleanCode });
             await get().refreshRoom(cleanCode);
             get().subscribeRoom(cleanCode);
         } catch (err: any) {
@@ -1206,6 +1226,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 .eq('uid', uid);
         }
         set({
+            code: '',
             room: null,
             members: [],
             roomTeams: [],
@@ -1342,16 +1363,18 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         if (existing) {
             await supabase
                 .from('room_players')
-                .update({ team: null, status: 'upcoming', is_retained: false, sold_price: 0 })
+                .update({ team: null, status: 'upcoming', is_retained: false, price: 0, sold_price: 0 })
                 .eq('room_code', room.code)
                 .eq('player_id', pidStr);
 
             if (rt) {
+                const nextRtm = Math.min(6, Number(rt.rtm_left ?? 0) + 1);
                 await supabase
                     .from('room_teams')
                     .update({
                         purse: Number(rt.purse) + Number(existing.price || 0),
-                        rtm_left: Math.min(6, Number(rt.rtm_left ?? 0) + 1),
+                        rtm: nextRtm,
+                        rtm_left: nextRtm,
                     })
                     .eq('room_code', room.code)
                     .eq('team', myTeam);
@@ -1373,17 +1396,20 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     team: myTeam,
                     status: 'retained',
                     is_retained: true,
+                    price: cost,
                     sold_price: cost,
                 })
                 .eq('room_code', room.code)
                 .eq('player_id', pidStr);
 
             if (rt) {
+                const nextRtm = Math.max(0, Number(rt.rtm_left ?? 6) - 1);
                 await supabase
                     .from('room_teams')
                     .update({
                         purse: Number(rt.purse) - cost,
-                        rtm_left: Math.max(0, Number(rt.rtm_left ?? 6) - 1),
+                        rtm: nextRtm,
+                        rtm_left: nextRtm,
                     })
                     .eq('room_code', room.code)
                     .eq('team', myTeam);
@@ -1434,9 +1460,13 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     phase: 'auction',
                     ai_enabled: isAiRoom,
                     late_join: true,
+                    cur: firstRp ? String(firstRp.pid) : null,
                     cur_player: firstRp ? String(firstRp.pid) : null,
+                    bid: startBid,
                     cur_bid: startBid,
+                    bidder: null,
                     cur_team: null,
+                    ends_at: bidEnd,
                     bid_end: bidEnd,
                 })
                 .eq('code', room.code);
@@ -1490,8 +1520,11 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             await supabase
                 .from('rooms')
                 .update({
+                    bid: nextBid,
                     cur_bid: nextBid,
+                    bidder: myTeam,
                     cur_team: myTeam,
+                    ends_at: bidEnd,
                     bid_end: bidEnd,
                 })
                 .eq('code', room.code);
@@ -1529,7 +1562,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         } catch {
             await supabase
                 .from('rooms')
-                .update({ cur_bid: raised, phase: 'rtm' })
+                .update({ bid: raised, cur_bid: raised, phase: 'rtm' })
                 .eq('code', room.code);
         }
         await get().refreshRoom(room.code);
@@ -1578,7 +1611,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         const bidEnd = new Date(Date.now() + Number(room.bid_sec || 8) * 1000).toISOString();
         await supabase
             .from('rooms')
-            .update({ status: 'live', bid_end: bidEnd })
+            .update({ status: 'live', ends_at: bidEnd, bid_end: bidEnd })
             .eq('code', room.code);
         await get().refreshRoom(room.code);
     },
@@ -1599,7 +1632,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         if (!nextRp) {
             await supabase
                 .from('rooms')
-                .update({ status: 'ended', cur_player: null, bid_end: null })
+                .update({ status: 'ended', cur: null, cur_player: null, ends_at: null, bid_end: null })
                 .eq('code', room.code);
             await get().refreshRoom(room.code);
             return;
@@ -1620,9 +1653,13 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             .update({
                 status: 'live',
                 phase: 'auction',
+                cur: String(nextRp.pid),
                 cur_player: String(nextRp.pid),
+                bid: startBid,
                 cur_bid: startBid,
+                bidder: null,
                 cur_team: null,
+                ends_at: bidEnd,
                 bid_end: bidEnd,
             })
             .eq('code', room.code);
@@ -1645,7 +1682,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
         await supabase
             .from('room_players')
-            .update({ team: buyer, sold_price: price, status: 'sold' })
+            .update({ team: buyer, price, sold_price: price, status: 'sold' })
             .eq('room_code', room.code)
             .eq('player_id', String(room.cur));
 
@@ -1667,7 +1704,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
         await supabase
             .from('room_players')
-            .update({ status: 'unsold', team: null, sold_price: 0 })
+            .update({ status: 'unsold', team: null, price: 0, sold_price: 0 })
             .eq('room_code', room.code)
             .eq('player_id', String(room.cur));
 
@@ -1690,7 +1727,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         if (!room || room.admin !== uid) return;
         await supabase
             .from('rooms')
-            .update({ status: 'ended', cur_player: null, bid_end: null })
+            .update({ status: 'ended', cur: null, cur_player: null, ends_at: null, bid_end: null })
             .eq('code', room.code);
         await get().refreshRoom(room.code);
     },
