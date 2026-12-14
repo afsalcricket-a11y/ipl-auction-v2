@@ -56,7 +56,7 @@ export function TopBar() {
     const handleCopyLink = () => {
         if (navigator.clipboard) {
             void navigator.clipboard.writeText(shareUrl).then(
-                () => pushToast('🔗 Room invite link copied!', 'success', 1800),
+                () => pushToast('🔗 Room invite link copied!', 'success'),
                 () =>
                     openDialog({
                         mode: 'info',
@@ -87,17 +87,17 @@ export function TopBar() {
     };
 
     const recentSold = roomPlayers
-        .filter((x) => x.status === 'sold' && playersMap[x.pid])
-        .sort((a, b) => (b.sold_at || '').localeCompare(a.sold_at || ''))
+        .filter((x) => x.status === 'sold' && playersMap[String(x.pid)])
+        .sort((a, b) => String(b.sold_at || '').localeCompare(String(a.sold_at || '')))
         .slice(0, 4);
 
     const myCounts = myTeam ? getTeamCounts(roomPlayers, playersMap, myTeam) : null;
     const myRt = myTeam ? roomTeams.find((x) => x.team === myTeam) : undefined;
     const myPurse = Number(myRt?.purse ?? 120);
     const safeBid = myTeam
-        ? getSafeBid(room, roomPlayers, roomTeams, playersMap, myTeam)
+        ? getSafeBid(roomTeams, roomPlayers, playersMap, myTeam, retention)
         : 0;
-    const myRtm = getTeamRtm(room, roomTeams, retention, myTeam);
+    const myRtm = myTeam ? getTeamRtm(roomTeams, myTeam, retention) : 0;
     const canLateRet =
         Boolean(myTeam) &&
         room.mode === 'm2' &&
@@ -122,7 +122,7 @@ export function TopBar() {
         (t) => !activeMembers.some((m) => m.team === t)
     );
 
-    const isLiveConn = connectionStatus === 'live';
+    const isLiveConn = connectionStatus === 'live' || connectionStatus === 'connected';
 
     return (
         <div className="space-y-1.5">
@@ -239,7 +239,7 @@ export function TopBar() {
                                     ⚡ RTM {myRtm}
                                 </span>
                             )}
-                            {room.max_bid > 0 && (
+                            {Number(room.max_bid || 0) > 0 && (
                                 <span className="font-bold text-red-400">
                                     Cap ₹{room.max_bid}Cr
                                 </span>
@@ -302,7 +302,7 @@ export function TopBar() {
                                         <span className="mr-1.5 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
                                             LAST
                                         </span>
-                                        <b>{playersMap[recentSold[0].pid]?.name}</b> →{' '}
+                                        <b>{playersMap[String(recentSold[0].pid)]?.name}</b> →{' '}
                                         <span
                                             className="rounded px-1 py-0.5 text-[10px] font-extrabold text-white"
                                             style={{
@@ -338,10 +338,10 @@ export function TopBar() {
                                     <div className="no-scrollbar flex items-center gap-2 overflow-x-auto whitespace-nowrap">
                                         {recentSold.map((x) => (
                                             <span
-                                                key={x.pid}
+                                                key={String(x.pid)}
                                                 className="inline-flex items-center gap-1 rounded-lg bg-black/25 px-2 py-1 text-[11px]"
                                             >
-                                                <b>{playersMap[x.pid]?.name}</b>
+                                                <b>{playersMap[String(x.pid)]?.name}</b>
                                                 <span
                                                     className="rounded px-1 font-extrabold text-white"
                                                     style={{

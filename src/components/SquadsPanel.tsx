@@ -30,14 +30,24 @@ import {
 } from '../types/auction';
 
 const ROLE_GROUPS: Array<{ title: string; match: (role: string) => boolean }> = [
-    { title: '🏏 BATTERS', match: (r) => r === 'Batter' },
-    { title: '🧤 WICKET-KEEPERS', match: (r) => r === 'WK-Batter' },
-    { title: '⚡ ALL-ROUNDERS', match: (r) => r === 'All-rounder' },
-    { title: '🎯 BOWLERS', match: (r) => /^Bowler/.test(r) },
+    { title: '🏏 BATTERS', match: (r) => r === 'Batter' || r === 'BAT' },
+    { title: '🧤 WICKET-KEEPERS', match: (r) => r === 'WK-Batter' || r === 'WK' },
+    { title: '⚡ ALL-ROUNDERS', match: (r) => r === 'All-rounder' || r === 'AR' },
+    { title: '🎯 BOWLERS', match: (r) => /^Bowler/.test(r) || r === 'BOWL' },
     {
         title: '❓ OTHER',
         match: (r) =>
-            !['Batter', 'WK-Batter', 'All-rounder', 'Bowler (pace)', 'Bowler (spin)'].includes(r),
+            ![
+                'Batter',
+                'BAT',
+                'WK-Batter',
+                'WK',
+                'All-rounder',
+                'AR',
+                'Bowler (pace)',
+                'Bowler (spin)',
+                'BOWL',
+            ].includes(r),
     },
 ];
 
@@ -46,7 +56,7 @@ function PitchFormation({
     xi,
 }: {
     team: TeamCode;
-    xi: number[];
+    xi: (number | string)[];
 }) {
     const playersMap = useAuctionStore((s) => s.playersMap);
     const cap = useAuctionStore((s) => s.cap)[team];
@@ -55,33 +65,44 @@ function PitchFormation({
     if (!xi.length) return null;
 
     const objs = xi
-        .map((id) => playersMap[id])
+        .map((id) => playersMap[String(id)])
         .filter((p): p is Player => Boolean(p));
 
-    const bats = objs.filter((p) => p.role === 'Batter' || p.role === 'WK-Batter');
-    const ars = objs.filter((p) => p.role === 'All-rounder');
+    const bats = objs.filter(
+        (p) =>
+            p.role === 'Batter' ||
+            p.role === 'BAT' ||
+            p.role === 'WK-Batter' ||
+            p.role === 'WK'
+    );
+    const ars = objs.filter((p) => p.role === 'All-rounder' || p.role === 'AR');
     const bowls = objs.filter(
         (p) =>
             /^Bowler/.test(p.role) ||
-            !['Batter', 'WK-Batter', 'All-rounder'].includes(p.role)
+            p.role === 'BOWL' ||
+            !['Batter', 'BAT', 'WK-Batter', 'WK', 'All-rounder', 'AR'].includes(p.role)
     );
 
     const renderNode = (p: Player) => (
         <div
-            key={p.id}
+            key={String(p.id)}
             className="rounded-lg border border-amber-400/70 bg-[#050a18]/90 px-2 py-1 text-center text-[11px] font-bold text-white shadow-sm"
         >
             <div>
                 {p.name}
-                {p.id === cap && <span className="ml-1 text-amber-400">(C)</span>}
-                {p.id === vc && <span className="ml-1 text-emerald-400">(VC)</span>}
+                {String(p.id) === String(cap) && (
+                    <span className="ml-1 text-amber-400">(C)</span>
+                )}
+                {String(p.id) === String(vc) && (
+                    <span className="ml-1 text-emerald-400">(VC)</span>
+                )}
             </div>
             <div className="text-[9.5px] font-semibold text-slate-400">
-                {p.role === 'WK-Batter'
+                {p.role === 'WK-Batter' || p.role === 'WK'
                     ? 'WK'
-                    : p.role === 'Batter'
+                    : p.role === 'Batter' || p.role === 'BAT'
                         ? 'BAT'
-                        : p.role === 'All-rounder'
+                        : p.role === 'All-rounder' || p.role === 'AR'
                             ? 'AR'
                             : p.role === 'Bowler (spin)'
                                 ? 'SPIN'
@@ -169,12 +190,16 @@ export function SquadsPanel() {
         (t) => getSquad(roomPlayers, t).length > 0
     ).length;
 
-    const rankedTeams = TEAMS.map((t) => ({
-        team: t,
-        member: members.find((m) => m.team === t && !m.removed),
-        counts: getTeamCounts(roomPlayers, playersMap, t),
-        ...rateTeam(roomPlayers, roomTeams, playersMap, t),
-    }))
+    const rankedTeams = TEAMS.map((t) => {
+        const rt = roomTeams.find((x) => x.team === t);
+        return {
+            team: t,
+            member: members.find((m) => m.team === t && !m.removed),
+            counts: getTeamCounts(roomPlayers, playersMap, t),
+            purse: Number(rt?.purse ?? 120),
+            ...rateTeam(roomPlayers, playersMap, t, retention),
+        };
+    })
         .filter((x) => x.counts.n > 0)
         .sort((a, b) => b.score - a.score || b.purse - a.purse);
 
@@ -182,7 +207,7 @@ export function SquadsPanel() {
         const s = getSquad(roomPlayers, t);
         const rt = roomTeams.find((x) => x.team === t);
         const c = getTeamCounts(roomPlayers, playersMap, t);
-        const sc = rateTeam(roomPlayers, roomTeams, playersMap, t);
+        const sc = rateTeam(roomPlayers, playersMap, t, retention);
         const top = s.slice().sort((a, b) => Number(b.price) - Number(a.price))[0];
         return {
             purse: formatCr(Number(rt?.purse ?? 120)),
@@ -190,7 +215,7 @@ export function SquadsPanel() {
             sq: `${c.n}/25`,
             os: `${c.os}/8`,
             roles: `${c.bat}B / ${c.wk}W / ${c.ar}A / ${c.pace}P+${c.spin}S`,
-            top: top ? `${playersMap[top.pid]?.name} (${formatCr(top.price)})` : '—',
+            top: top ? `${playersMap[String(top.pid)]?.name} (${formatCr(top.price)})` : '—',
         };
     };
 
@@ -201,7 +226,7 @@ export function SquadsPanel() {
         const s = getSquad(roomPlayers, t);
         const rt = roomTeams.find((x) => x.team === t);
         const validXi = (xiMap[t] || []).filter((id) =>
-            s.some((x) => x.pid === id)
+            s.some((x) => String(x.pid) === String(id))
         );
         const text =
             `${t} ${TEAM_CITIES[t]} — IPL Auction ${code}\n` +
@@ -210,21 +235,53 @@ export function SquadsPanel() {
                 ? `Playing XI:\n${validXi
                     .map(
                         (id, i) =>
-                            `${i + 1}. ${playersMap[id]?.name}${id === capMap[t] ? ' (C)' : id === vcMap[t] ? ' (VC)' : ''
+                            `${i + 1}. ${playersMap[String(id)]?.name}${String(id) === String(capMap[t])
+                                ? ' (C)'
+                                : String(id) === String(vcMap[t])
+                                    ? ' (VC)'
+                                    : ''
                             }`
                     )
                     .join('\n')}\n\n`
                 : '') +
-            s.map((x) => `• ${playersMap[x.pid]?.name} ${Number(x.price).toFixed(1)} Cr`).join('\n');
+            s
+                .map((x) => `• ${playersMap[String(x.pid)]?.name} ${Number(x.price).toFixed(1)} Cr`)
+                .join('\n');
 
         if (navigator.share) {
             void navigator.share({ text }).catch(() => { });
         } else if (navigator.clipboard) {
             void navigator.clipboard.writeText(text).then(() =>
-                pushToast('📋 Squad copied to clipboard!', 'success', 1800)
+                pushToast('📋 Squad copied to clipboard!', 'success')
             );
         }
     };
+
+    const simChamp = (simResult?.champ || simResult?.champion) as TeamCode | undefined;
+    const simTable: Array<{
+        t: TeamCode;
+        p: number;
+        w: number;
+        l: number;
+        pts: number;
+        nrr: number;
+    }> = simResult?.table
+            ? simResult.table
+            : (simResult?.standings ?? []).map((row: any) => ({
+                t: row.team as TeamCode,
+                p: 14,
+                w: Math.floor(Number(row.points ?? 0) / 2),
+                l: 14 - Math.floor(Number(row.points ?? 0) / 2),
+                pts: Number(row.points ?? 0),
+                nrr: Number(((Number(row.rating ?? 75) - 75) / 10).toFixed(2)),
+            }));
+    const simPlayoffs: Array<{
+        stage: string;
+        teamA: TeamCode;
+        teamB: TeamCode;
+        winner: TeamCode;
+        isFinal?: boolean;
+    }> = simResult?.playoffs ?? [];
 
     return (
         <div className="space-y-2.5">
@@ -240,7 +297,7 @@ export function SquadsPanel() {
                             onClick={() => {
                                 audio.click();
                                 exportAuctionCsv(code, roomPlayers, playersMap);
-                                pushToast('📥 CSV downloaded!', 'success', 1800);
+                                pushToast('📥 CSV downloaded!', 'success');
                             }}
                             className="app-soft rounded-lg px-2.5 py-1 text-[11px] font-bold text-amber-300"
                         >
@@ -315,7 +372,7 @@ export function SquadsPanel() {
                                 {TEAMS.map((t) => {
                                     const rt = roomTeams.find((x) => x.team === t);
                                     const c = getTeamCounts(roomPlayers, playersMap, t);
-                                    const sc = rateTeam(roomPlayers, roomTeams, playersMap, t);
+                                    const sc = rateTeam(roomPlayers, playersMap, t, retention);
                                     return (
                                         <tr
                                             key={t}
@@ -336,7 +393,7 @@ export function SquadsPanel() {
                                             <td className="py-1.5">{c.os}/8</td>
                                             {room.mode === 'm2' && (
                                                 <td className="py-1.5 font-bold text-amber-400">
-                                                    {rt?.rtm ?? getTeamRtm(room, roomTeams, retention, t)}
+                                                    {rt?.rtm ?? getTeamRtm(roomTeams, t, retention)}
                                                 </td>
                                             )}
                                             <td className="py-1.5 font-extrabold">{sc.score}</td>
@@ -441,11 +498,11 @@ export function SquadsPanel() {
                                     <td className="py-1.5 text-right">{infoB.roles}</td>
                                 </tr>
                                 <tr>
-                                    <td className="py-1.5 truncate max-w-[115px]">{infoA.top}</td>
+                                    <td className="max-w-[115px] truncate py-1.5">{infoA.top}</td>
                                     <td className="py-1.5 text-center text-[var(--text-muted)]">
                                         Top Buy
                                     </td>
-                                    <td className="py-1.5 text-right truncate max-w-[115px]">
+                                    <td className="max-w-[115px] truncate py-1.5 text-right">
                                         {infoB.top}
                                     </td>
                                 </tr>
@@ -482,14 +539,14 @@ export function SquadsPanel() {
 
                     {showSim && (
                         <div className="mt-2.5 space-y-2.5">
-                            {simResult ? (
+                            {simResult && simChamp ? (
                                 <>
                                     <div className="rounded-xl border-2 border-amber-400 bg-gradient-to-br from-amber-500/20 to-emerald-500/15 p-3 text-center">
                                         <div className="text-[10px] font-extrabold tracking-widest text-amber-300">
                                             SIMULATED IPL CHAMPION
                                         </div>
                                         <div className="font-display mt-1 text-3xl font-bold text-amber-400">
-                                            🏆 {simResult.champ} — {TEAM_CITIES[simResult.champ]}
+                                            🏆 {simChamp} — {TEAM_CITIES[simChamp]}
                                         </div>
                                     </div>
 
@@ -507,7 +564,7 @@ export function SquadsPanel() {
                                                 </tr>
                                             </thead>
                                             <tbody>
-                                                {simResult.table.map((row, idx) => (
+                                                {simTable.map((row, idx) => (
                                                     <tr
                                                         key={row.t}
                                                         className="border-b border-[var(--border-subtle)]/50"
@@ -539,22 +596,24 @@ export function SquadsPanel() {
                                         </table>
                                     </div>
 
-                                    <div className="space-y-1 text-xs">
-                                        {simResult.playoffs.map((m, idx) => (
-                                            <div
-                                                key={idx}
-                                                className={`rounded-lg px-2.5 py-1.5 ${m.isFinal
-                                                        ? 'border border-amber-400 bg-amber-500/20 font-extrabold'
-                                                        : 'app-soft'
-                                                    }`}
-                                            >
-                                                <b>{m.stage}:</b> {m.teamA} vs {m.teamB} →{' '}
-                                                <span className="font-extrabold text-emerald-400">
-                                                    {m.winner}
-                                                </span>
-                                            </div>
-                                        ))}
-                                    </div>
+                                    {simPlayoffs.length > 0 && (
+                                        <div className="space-y-1 text-xs">
+                                            {simPlayoffs.map((m, idx) => (
+                                                <div
+                                                    key={idx}
+                                                    className={`rounded-lg px-2.5 py-1.5 ${m.isFinal
+                                                            ? 'border border-amber-400 bg-amber-500/20 font-extrabold'
+                                                            : 'app-soft'
+                                                        }`}
+                                                >
+                                                    <b>{m.stage}:</b> {m.teamA} vs {m.teamB} →{' '}
+                                                    <span className="font-extrabold text-emerald-400">
+                                                        {m.winner}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                 </>
                             ) : (
                                 <p className="text-xs text-[var(--text-muted)]">
@@ -583,20 +642,30 @@ export function SquadsPanel() {
                 const rt = roomTeams.find((x) => x.team === t);
                 const squad = getSquad(roomPlayers, t);
                 const counts = getTeamCounts(roomPlayers, playersMap, t);
-                const rating = rateTeam(roomPlayers, roomTeams, playersMap, t);
-                const spent = squad.reduce((acc, x) => acc + Number(x.price), 0);
+                const rating = rateTeam(roomPlayers, playersMap, t, retention);
+                const spent = squad.reduce<number>((acc, x) => acc + Number(x.price), 0);
                 const isOpen = Boolean(expanded[t]);
                 const online = Boolean(owner && onlineUids.includes(owner.uid));
 
                 const validXi = (xiMap[t] || []).filter((id) =>
-                    squad.some((x) => x.pid === id)
+                    squad.some((x) => String(x.pid) === String(id))
                 );
                 const validImp = (impMap[t] || []).filter((id) =>
-                    squad.some((x) => x.pid === id)
+                    squad.some((x) => String(x.pid) === String(id))
                 );
                 const xiOs = validXi.filter(
-                    (id) => playersMap[id]?.country !== 'India'
+                    (id) => playersMap[String(id)]?.country !== 'India'
                 ).length;
+
+                const validXiNums = validXi.map((id) => Number(id));
+                const capNum =
+                    capMap[t] !== null && capMap[t] !== undefined
+                        ? Number(capMap[t])
+                        : undefined;
+                const vcNum =
+                    vcMap[t] !== null && vcMap[t] !== undefined
+                        ? Number(vcMap[t])
+                        : undefined;
 
                 return (
                     <div key={t} className="app-card rounded-2xl p-3">
@@ -663,7 +732,7 @@ export function SquadsPanel() {
                                             {' '}
                                             ·{' '}
                                             <b className="text-amber-400">
-                                                ⚡ RTM {rt?.rtm ?? getTeamRtm(room, roomTeams, retention, t)}
+                                                ⚡ RTM {rt?.rtm ?? getTeamRtm(roomTeams, t, retention)}
                                             </b>
                                         </>
                                     )}{' '}
@@ -693,7 +762,9 @@ export function SquadsPanel() {
                                         {validImp.length > 0 && (
                                             <div className="text-[11px] text-[var(--text-muted)]">
                                                 Impact Subs:{' '}
-                                                {validImp.map((id) => playersMap[id]?.name).join(', ')}
+                                                {validImp
+                                                    .map((id) => playersMap[String(id)]?.name)
+                                                    .join(', ')}
                                             </div>
                                         )}
                                     </div>
@@ -707,7 +778,7 @@ export function SquadsPanel() {
                                 ) : (
                                     ROLE_GROUPS.map((grp) => {
                                         const list = squad.filter((x) =>
-                                            grp.match(playersMap[x.pid]?.role || '')
+                                            grp.match(playersMap[String(x.pid)]?.role || '')
                                         );
                                         if (!list.length) return null;
                                         return (
@@ -716,14 +787,18 @@ export function SquadsPanel() {
                                                     {grp.title} ({list.length})
                                                 </div>
                                                 {list.map((row) => {
-                                                    const p = playersMap[row.pid];
-                                                    const inXi = validXi.includes(row.pid);
-                                                    const inSub = validImp.includes(row.pid);
-                                                    const isC = capMap[t] === row.pid;
-                                                    const isVC = vcMap[t] === row.pid;
+                                                    const p = playersMap[String(row.pid)];
+                                                    const inXi = validXi.some(
+                                                        (id) => String(id) === String(row.pid)
+                                                    );
+                                                    const inSub = validImp.some(
+                                                        (id) => String(id) === String(row.pid)
+                                                    );
+                                                    const isC = String(capMap[t]) === String(row.pid);
+                                                    const isVC = String(vcMap[t]) === String(row.pid);
                                                     return (
                                                         <div
-                                                            key={row.pid}
+                                                            key={String(row.pid)}
                                                             className="app-soft flex items-center gap-1.5 rounded-xl px-2.5 py-1.5"
                                                         >
                                                             <span className="min-w-0 flex-1 truncate font-semibold">
@@ -799,9 +874,9 @@ export function SquadsPanel() {
                                                     roomTeam: rt,
                                                     counts,
                                                     rating,
-                                                    xi: validXi,
-                                                    cap: capMap[t],
-                                                    vc: vcMap[t],
+                                                    xi: validXiNums,
+                                                    cap: capNum,
+                                                    vc: vcNum,
                                                     playersMap,
                                                 });
                                                 pushToast('🖼️ Squad Poster PNG downloaded!', 'success');
@@ -821,9 +896,9 @@ export function SquadsPanel() {
                                                     team: t,
                                                     squad,
                                                     rating,
-                                                    xi: validXi,
-                                                    cap: capMap[t],
-                                                    vc: vcMap[t],
+                                                    xi: validXiNums,
+                                                    cap: capNum,
+                                                    vc: vcNum,
                                                     playersMap,
                                                 });
                                                 if (!ok) {

@@ -12,11 +12,13 @@ import {
     type TeamCode,
 } from '../types/auction';
 
+const REACT_MAP: Record<string, string> = REACTS as Record<string, string>;
+
 function ChatBody({ raw }: { raw: string }) {
     const s = String(raw || '').trim();
     if (s.startsWith('[REACT:') && s.endsWith(']')) {
-        const key = s.slice(7, -1) as ReactKey;
-        const label = REACTS[key] || key;
+        const key = s.slice(7, -1);
+        const label = REACT_MAP[key] || key;
         return (
             <span className="inline-flex items-center rounded-full border border-amber-400 bg-gradient-to-r from-blue-900 to-indigo-900 px-2.5 py-0.5 text-xs font-extrabold text-amber-300">
                 {label}
@@ -51,7 +53,11 @@ export function ChatPanel() {
 
     const messages = chat
         .filter((m) => m.name !== '🔄 TRADE ALERT')
-        .map((m) => ({ ...m, tsNum: Date.parse(m.ts || '') || 0 }))
+        .map((m) => ({
+            ...m,
+            bodyText: m.msg ?? m.text ?? '',
+            tsNum: Date.parse(String(m.ts || m.created_at || '')) || 0,
+        }))
         .sort((a, b) => b.tsNum - a.tsNum);
 
     const handleSend = () => {
@@ -89,7 +95,7 @@ export function ChatPanel() {
                                     {m.name}:
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                    <ChatBody raw={m.msg} />
+                                    <ChatBody raw={m.bodyText} />
                                 </div>
                             </div>
                         ))
@@ -110,15 +116,16 @@ export function ChatPanel() {
                         </button>
                     </div>
                     <div className="grid grid-cols-4 gap-1.5">
-                        {(Object.keys(REACTS) as ReactKey[]).map((key) => {
-                            const parts = REACTS[key].split(' ');
+                        {Object.keys(REACT_MAP).map((key) => {
+                            const label = String(REACT_MAP[key] || key);
+                            const parts = label.split(' ');
                             return (
                                 <button
                                     key={key}
                                     type="button"
                                     onClick={() => {
                                         setGifOpen(false);
-                                        void sendReact(key);
+                                        void sendReact(key as ReactKey);
                                     }}
                                     className="app-soft rounded-xl p-1.5 text-center font-bold active:scale-95"
                                 >
@@ -198,9 +205,9 @@ export function FeedPanel() {
         .filter((m) => m.name === '🔄 TRADE ALERT')
         .map((m) => ({
             id: `tr_${m.id}`,
-            t: Date.parse(m.ts || '') || 0,
+            t: Date.parse(String(m.ts || m.created_at || '')) || 0,
             k: 'trade' as const,
-            message: `🔄 TRADE: ${m.msg}`,
+            message: `🔄 TRADE: ${m.msg ?? m.text ?? ''}`,
         }));
 
     const liveIds = new Set(events.filter((x) => x.id).map((x) => x.id));
@@ -209,14 +216,14 @@ export function FeedPanel() {
             (x) =>
                 x.status === 'sold' &&
                 x.sold_at &&
-                playersMap[x.pid] &&
+                playersMap[String(x.pid)] &&
                 !liveIds.has(`s_${x.pid}`)
         )
         .map((x) => ({
             id: `s_${x.pid}`,
-            t: Date.parse(x.sold_at || '') || 0,
+            t: Date.parse(String(x.sold_at || '')) || 0,
             k: 'sold' as const,
-            message: `🏆 SOLD: ${playersMap[x.pid]?.name} to ${x.team} for ${formatCr(x.price)}`,
+            message: `🏆 SOLD: ${playersMap[String(x.pid)]?.name} to ${x.team} for ${formatCr(x.price)}`,
         }));
 
     const all = [...events, ...trAlerts, ...histSold].sort((a, b) => b.t - a.t);
@@ -317,9 +324,12 @@ export function TradesPanel() {
             ? tradeDraft.to
             : otherActiveTeams[0];
 
-    const formatPidNames = (pids?: number[] | null, singlePid?: number | null) => {
-        const arr = pids ?? (singlePid ? [singlePid] : []);
-        return arr.map((id) => playersMap[id]?.name).filter(Boolean).join(', ') || '—';
+    const formatPidNames = (
+        pids?: (number | string)[] | null,
+        singlePid?: number | string | null
+    ) => {
+        const arr = pids ?? (singlePid !== null && singlePid !== undefined ? [singlePid] : []);
+        return arr.map((id) => playersMap[String(id)]?.name).filter(Boolean).join(', ') || '—';
     };
 
     return (
@@ -338,11 +348,11 @@ export function TradesPanel() {
                         >
                             <div>
                                 <b>{tr.from_team}</b> gives{' '}
-                                <b>{formatPidNames(tr.give_pids, tr.give_pid)}</b>
-                                {Number(tr.give_cash) > 0 && ` +${formatCr(tr.give_cash)}`} ⇄{' '}
+                                <b>{formatPidNames(tr.give_pids ?? tr.offer_players, tr.give_pid)}</b>
+                                {Number(tr.give_cash ?? 0) > 0 && ` +${formatCr(tr.give_cash)}`} ⇄{' '}
                                 <b>{tr.to_team}</b> gives{' '}
-                                <b>{formatPidNames(tr.get_pids, tr.get_pid)}</b>
-                                {Number(tr.get_cash) > 0 && ` +${formatCr(tr.get_cash)}`}
+                                <b>{formatPidNames(tr.get_pids ?? tr.ask_players, tr.get_pid)}</b>
+                                {Number(tr.get_cash ?? 0) > 0 && ` +${formatCr(tr.get_cash)}`}
                             </div>
                             <div className="flex gap-2">
                                 <button
@@ -404,12 +414,12 @@ export function TradesPanel() {
                             </div>
                             <div className="flex flex-wrap gap-1.5">
                                 {getSquad(roomPlayers, myTeam).map((row) => {
-                                    const p = playersMap[row.pid];
+                                    const p = playersMap[String(row.pid)];
                                     if (!p) return null;
-                                    const sel = tradeDraft.gp.includes(row.pid);
+                                    const sel = tradeDraft.gp.some((x) => String(x) === String(row.pid));
                                     return (
                                         <button
-                                            key={row.pid}
+                                            key={String(row.pid)}
                                             type="button"
                                             onClick={() => toggleTradePlayer('gp', row.pid)}
                                             className={`rounded-lg border px-2.5 py-1 font-semibold active:scale-95 ${sel
@@ -429,7 +439,7 @@ export function TradesPanel() {
                                     min={0}
                                     step={0.25}
                                     value={tradeDraft.gc}
-                                    onChange={(e) => setTradeDraft({ gc: e.target.value })}
+                                    onChange={(e) => setTradeDraft({ gc: Number(e.target.value) || 0 })}
                                     placeholder="0"
                                     className="app-soft w-24 rounded-lg px-2 py-1 font-bold"
                                 />
@@ -443,12 +453,12 @@ export function TradesPanel() {
                             </div>
                             <div className="flex flex-wrap gap-1.5">
                                 {getSquad(roomPlayers, targetTeam).map((row) => {
-                                    const p = playersMap[row.pid];
+                                    const p = playersMap[String(row.pid)];
                                     if (!p) return null;
-                                    const sel = tradeDraft.rp.includes(row.pid);
+                                    const sel = tradeDraft.rp.some((x) => String(x) === String(row.pid));
                                     return (
                                         <button
-                                            key={row.pid}
+                                            key={String(row.pid)}
                                             type="button"
                                             onClick={() => toggleTradePlayer('rp', row.pid)}
                                             className={`rounded-lg border px-2.5 py-1 font-semibold active:scale-95 ${sel
@@ -468,7 +478,7 @@ export function TradesPanel() {
                                     min={0}
                                     step={0.25}
                                     value={tradeDraft.rc}
-                                    onChange={(e) => setTradeDraft({ rc: e.target.value })}
+                                    onChange={(e) => setTradeDraft({ rc: Number(e.target.value) || 0 })}
                                     placeholder="0"
                                     className="app-soft w-24 rounded-lg px-2 py-1 font-bold"
                                 />
@@ -501,16 +511,16 @@ export function TradesPanel() {
                                     >
                                         {tr.from_team}
                                     </span>{' '}
-                                    gives <b>{formatPidNames(tr.give_pids, tr.give_pid)}</b>
-                                    {Number(tr.give_cash) > 0 && ` +${formatCr(tr.give_cash)}`} ⇄{' '}
+                                    gives <b>{formatPidNames(tr.give_pids ?? tr.offer_players, tr.give_pid)}</b>
+                                    {Number(tr.give_cash ?? 0) > 0 && ` +${formatCr(tr.give_cash)}`} ⇄{' '}
                                     <span
                                         className="rounded px-1.5 py-0.5 text-[10px] font-extrabold text-white"
                                         style={{ backgroundColor: TEAM_COLORS[tr.to_team] }}
                                     >
                                         {tr.to_team}
                                     </span>{' '}
-                                    gives <b>{formatPidNames(tr.get_pids, tr.get_pid)}</b>
-                                    {Number(tr.get_cash) > 0 && ` +${formatCr(tr.get_cash)}`} —{' '}
+                                    gives <b>{formatPidNames(tr.get_pids ?? tr.ask_players, tr.get_pid)}</b>
+                                    {Number(tr.get_cash ?? 0) > 0 && ` +${formatCr(tr.get_cash)}`} —{' '}
                                     <b
                                         className={
                                             tr.status === 'accepted'

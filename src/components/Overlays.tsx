@@ -10,6 +10,7 @@ const TOAST_STYLES: Record<ToastKind, string> = {
     rtm: 'border-l-orange-500 bg-[#3b2706]/95 text-amber-100',
     success: 'border-l-emerald-500 bg-[#082c22]/95 text-emerald-100',
     error: 'border-l-red-500 bg-[#3a1717]/95 text-red-100',
+    warn: 'border-l-amber-500 bg-[#3b2706]/95 text-amber-100',
 };
 
 export function ToastStack() {
@@ -29,7 +30,7 @@ export function ToastStack() {
                         onClick={() => dismissToast(t.id)}
                         className={`pointer-events-auto cursor-pointer rounded-xl border border-amber-400/25 border-l-4 px-3 py-2 text-xs font-bold shadow-lg backdrop-blur-md ${TOAST_STYLES[t.kind]}`}
                     >
-                        {t.message}
+                        {t.message || t.text}
                     </motion.div>
                 ))}
             </AnimatePresence>

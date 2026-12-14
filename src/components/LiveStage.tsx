@@ -16,6 +16,7 @@ import {
     TEAMS,
     type Player,
     type Room,
+    type TeamCode,
 } from '../types/auction';
 
 const ROLE_BADGE: Record<string, [string, string]> = {
@@ -113,6 +114,7 @@ function LateRetentionCard() {
     const getMyTeam = useAuctionStore((s) => s.getMyTeam);
     const toggleLatePick = useAuctionStore((s) => s.toggleLatePick);
     const commitLateRetention = useAuctionStore((s) => s.commitLateRetention);
+    const setLateRetOpen = useAuctionStore((s) => s.setLateRetOpen);
 
     const myTeam = getMyTeam();
     if (
@@ -136,7 +138,7 @@ function LateRetentionCard() {
         (p) =>
             (p.team26 === myTeam || p.cur_team === myTeam) &&
             p.pool === 'v2' &&
-            roomPlayers.some((rp) => rp.pid === p.id && rp.status === 'pending')
+            roomPlayers.some((rp) => String(rp.pid) === String(p.id) && rp.status === 'pending')
     );
 
     if (!avail.length && !lateRetOpen) return null;
@@ -144,8 +146,8 @@ function LateRetentionCard() {
     const slabs = getActivePlan(room, selectedRetPlan).slabs;
     const maxRet = slabs.length;
     const picks = latePicks.slice(0, maxRet);
-    const cost = picks.reduce(
-        (acc, _, idx) => acc + (slabs[idx] ?? slabs[slabs.length - 1]),
+    const cost = picks.reduce<number>(
+        (acc, _, idx) => acc + Number(slabs[idx] ?? slabs[slabs.length - 1] ?? 0),
         0
     );
     const rtmLeft = 6 - picks.length;
@@ -163,11 +165,11 @@ function LateRetentionCard() {
             <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
                 {avail.length ? (
                     avail.map((p) => {
-                        const idx = picks.indexOf(p.id);
+                        const idx = picks.findIndex((x) => String(x) === String(p.id));
                         const selected = idx > -1;
                         return (
                             <button
-                                key={p.id}
+                                key={String(p.id)}
                                 type="button"
                                 onClick={() => toggleLatePick(p.id)}
                                 className={`rounded-lg border px-2 py-1 text-xs font-semibold active:scale-95 ${selected
@@ -189,14 +191,14 @@ function LateRetentionCard() {
             <div className="flex flex-wrap gap-2">
                 <button
                     type="button"
-                    onClick={() => void commitLateRetention(false)}
+                    onClick={() => void commitLateRetention()}
                     className="flex-1 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-extrabold text-slate-950 active:scale-95"
                 >
                     🔒 Confirm ({picks.length} • ₹{cost}Cr • {rtmLeft} RTM)
                 </button>
                 <button
                     type="button"
-                    onClick={() => void commitLateRetention(true)}
+                    onClick={() => setLateRetOpen(false)}
                     className="app-soft rounded-xl px-3 py-2 text-xs font-bold active:scale-95"
                 >
                     Skip (6 RTMs)
@@ -333,6 +335,7 @@ export function LiveStage() {
     const watchMax = useAuctionStore((s) => s.watchMax);
     const lotBids = useAuctionStore((s) => s.lotBids);
     const isBidding = useAuctionStore((s) => s.isBidding);
+    const selectedRetPlan = useAuctionStore((s) => s.selectedRetPlan);
 
     const getMyTeam = useAuctionStore((s) => s.getMyTeam);
     const placeBid = useAuctionStore((s) => s.placeBid);
@@ -363,7 +366,7 @@ export function LiveStage() {
                 const target = r.next_at || r.res_until;
                 const left = Math.max(
                     0,
-                    target ? Date.parse(target) - st.serverNow() : 0
+                    target ? Date.parse(String(target)) - st.serverNow() : 0
                 );
                 if (resBarRef.current) {
                     resBarRef.current.style.width = `${Math.max(
@@ -372,7 +375,7 @@ export function LiveStage() {
                     )}%`;
                 }
                 if (left <= 0 && r.status === 'live' && r.phase !== 'retention') {
-                    st.pullRoomFast();
+                    void st.pullRoomFast();
                 }
                 lastKeyRef.current = '';
                 lastTickSecRef.current = null;
@@ -387,7 +390,7 @@ export function LiveStage() {
             let rawLeft = paused
                 ? Number(r.left_ms || 0)
                 : r.ends_at
-                    ? Date.parse(r.ends_at) - st.serverNow()
+                    ? Date.parse(String(r.ends_at)) - st.serverNow()
                     : 0;
             rawLeft = Math.max(0, Math.min(maxMs, rawLeft));
 
@@ -426,13 +429,14 @@ export function LiveStage() {
             }
 
             if (!paused && rawLeft <= 0) {
-                st.pullRoomFast();
+                void st.pullRoomFast();
             }
 
-            const p = st.playersMap[r.cur];
+            const p = st.playersMap[String(r.cur)];
             if (p) {
+                const displayAmt = Number(r.bidder ? r.bid : p.base ?? p.base_price ?? 0);
                 const nextTitle = `${paused ? '(⏸) ' : `(${String(Math.max(0, sec)).padStart(2, '0')}s) `}${r.rtm_on ? '⚡ ' : ''
-                    }${formatCr(r.bidder ? r.bid : p.base)} - ${p.name}`;
+                    }${formatCr(displayAmt)} - ${p.name}`;
                 if (document.title !== nextTitle) document.title = nextTitle;
             }
         };
@@ -466,17 +470,17 @@ export function LiveStage() {
         );
     }
 
-    const player = room.cur ? playersMap[room.cur] : null;
+    const player = room.cur ? playersMap[String(room.cur)] : null;
 
     // SOLD / UNSOLD / Transition Banner
     if (!player) {
-        const resPlayerName = room.res_pid ? playersMap[room.res_pid]?.name ?? '' : '';
+        const resPlayerName = room.res_pid ? playersMap[String(room.res_pid)]?.name ?? '' : '';
         const isSold = room.res_kind === 'sold';
         const isUnsold = room.res_kind === 'unsold';
 
         const nextPending = roomPlayers
-            .filter((x) => x.status === 'pending' && x.pid !== room.cur)
-            .map((x) => playersMap[x.pid])
+            .filter((x) => x.status === 'pending' && String(x.pid) !== String(room.cur))
+            .map((x) => playersMap[String(x.pid)])
             .filter((x): x is Player => Boolean(x))
             .sort((a, b) => (a.set_order || 1) - (b.set_order || 1))[0];
         const nextSetName = nextPending
@@ -512,7 +516,7 @@ export function LiveStage() {
                                 {room.res_team && (
                                     <span
                                         className="mr-1.5 rounded-md px-2 py-0.5 text-xs font-extrabold text-white"
-                                        style={{ backgroundColor: TEAM_COLORS[room.res_team] }}
+                                        style={{ backgroundColor: TEAM_COLORS[room.res_team as TeamCode] }}
                                     >
                                         {room.res_team}
                                     </span>
@@ -563,38 +567,39 @@ export function LiveStage() {
     }
 
     // Active Lot Calculations
+    const baseVal = Number(player.base ?? player.base_price ?? 0);
     const nextBid = room.bidder
         ? Number((Number(room.bid) + nextBidIncrement(Number(room.bid))).toFixed(2))
-        : Number(player.base);
+        : baseVal;
     const leadingCol = room.bidder ? TEAM_COLORS[room.bidder] : '#f5b935';
-    const cap = getCapHit(room, roomPlayers, playersMap, myTeam, player);
     const isLeading = Boolean(myTeam && room.bidder === myTeam);
-    const watched = watchlist.includes(player.id);
-    const wLimit = Number(watchMax[player.id] || 0);
-    const curVal = Number(room.bidder ? room.bid : player.base);
+    const watched = Boolean(watchlist[String(player.id)]);
+    const wLimit = Number(watchMax[String(player.id)] || 0);
+    const curVal = Number(room.bidder ? room.bid : baseVal);
     const overLimit = watched && wLimit > 0 && curVal > wLimit;
-    const isWar = Boolean(room.bidder) && (Number(room.bid) >= 10 || lotBids >= 6);
+    const isWar = Boolean(room.bidder) && (Number(room.bid) >= 10 || lotBids.length >= 6);
 
     const setOrder = player.set_order || 1;
     const leftInSet = roomPlayers.filter(
         (x) =>
             x.status === 'pending' &&
-            (playersMap[x.pid]?.set_order || 1) === setOrder
+            (playersMap[String(x.pid)]?.set_order || 1) === setOrder
     ).length;
 
-    const origTeam = player.team26 || player.cur_team || null;
+    const origTeam = (player.team26 || player.cur_team || null) as TeamCode | null;
     const origActive = Boolean(
         origTeam && members.some((m) => m.team === origTeam && !m.removed)
     );
-    const origRtm = getTeamRtm(room, roomTeams, retention, origTeam);
+    const origRtm = origTeam
+        ? getTeamRtm(roomTeams, origTeam, retention, getActivePlan(room, selectedRetPlan))
+        : 0;
 
     const btnDisabled =
         isBidding ||
         !myTeam ||
         room.status !== 'live' ||
         isLeading ||
-        room.rtm_on ||
-        Boolean(cap);
+        Boolean(room.rtm_on);
 
     const btnLabel =
         room.status === 'paused'
@@ -605,10 +610,10 @@ export function LiveStage() {
                     ? '✅ You Lead'
                     : isBidding
                         ? '⏳ Placing Bid…'
-                        : cap || `BID ${formatCr(nextBid)}`;
+                        : `BID ${formatCr(nextBid)}`;
 
     const myRtmTurn =
-        room.rtm_on &&
+        Boolean(room.rtm_on) &&
         Boolean(myTeam) &&
         ((Number(room.rtm_stage || 1) === 1 && myTeam === room.rtm_team) ||
             (Number(room.rtm_stage || 1) === 2 && myTeam === room.bidder));
@@ -620,7 +625,7 @@ export function LiveStage() {
 
             <AnimatePresence mode="wait">
                 <motion.div
-                    key={player.id}
+                    key={String(player.id)}
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -10 }}
@@ -669,7 +674,7 @@ export function LiveStage() {
                             </h2>
 
                             <div className="mt-1 text-xs text-[var(--text-muted)]">
-                                Base <b>{formatCr(player.base)}</b>
+                                Base <b>{formatCr(baseVal)}</b>
                                 {origTeam && (
                                     <>
                                         {' '}

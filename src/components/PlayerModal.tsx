@@ -29,10 +29,10 @@ type FilterKey =
 const FILTERS: Array<{
     key: FilterKey;
     label: string;
-    test: (p: Player, wl: number[]) => boolean;
+    test: (p: Player, wl: Record<string, boolean>) => boolean;
 }> = [
         { key: 'all', label: 'All', test: () => true },
-        { key: 'watch', label: '⭐ Starred', test: (p, wl) => wl.includes(p.id) },
+        { key: 'watch', label: '⭐ Starred', test: (p, wl) => Boolean(wl[String(p.id)]) },
         { key: 'capped', label: 'Capped', test: (p) => Boolean(p.set_order && p.set_order < 8) },
         { key: 'unc', label: 'Uncapped', test: (p) => (p.set_order || 99) >= 8 },
         { key: 'ind', label: 'Indian', test: (p) => p.country === 'India' },
@@ -90,8 +90,8 @@ export function PlayerModal() {
     const upcoming = useMemo(
         () =>
             roomPlayers
-                .filter((x) => x.status === 'pending' && x.pid !== room?.cur)
-                .map((x) => playersMap[x.pid])
+                .filter((x) => x.status === 'pending' && String(x.pid) !== String(room?.cur))
+                .map((x) => playersMap[String(x.pid)])
                 .filter((p): p is Player => Boolean(p)),
         [roomPlayers, playersMap, room?.cur]
     );
@@ -99,13 +99,13 @@ export function PlayerModal() {
     const soldList = useMemo(
         () =>
             roomPlayers
-                .filter((x) => x.status === 'sold' && playersMap[x.pid])
-                .sort((a, b) => (b.sold_at || '').localeCompare(a.sold_at || '')),
+                .filter((x) => x.status === 'sold' && playersMap[String(x.pid)])
+                .sort((a, b) => String(b.sold_at || '').localeCompare(String(a.sold_at || ''))),
         [roomPlayers, playersMap]
     );
 
     const unsoldList = useMemo(
-        () => roomPlayers.filter((x) => x.status === 'unsold' && playersMap[x.pid]),
+        () => roomPlayers.filter((x) => x.status === 'unsold' && playersMap[String(x.pid)]),
         [roomPlayers, playersMap]
     );
 
@@ -144,19 +144,19 @@ export function PlayerModal() {
             .sort((a, b) => Number(b.price) - Number(a.price))[0];
         const steals = soldList
             .filter((x) => {
-                const p = playersMap[x.pid];
+                const p = playersMap[String(x.pid)];
                 return p && (p.set_order || 9) <= 4 && Number(x.price) - Number(p.base) <= 0.5;
             })
             .sort(
                 (a, b) =>
-                    (playersMap[a.pid]?.set_order || 9) -
-                    (playersMap[b.pid]?.set_order || 9)
+                    (playersMap[String(a.pid)]?.set_order || 9) -
+                    (playersMap[String(b.pid)]?.set_order || 9)
             );
         const bigSpender = TEAMS.map((t) => {
             const s = getSquad(roomPlayers, t);
             return {
                 team: t,
-                spent: s.reduce((acc, x) => acc + Number(x.price), 0),
+                spent: s.reduce<number>((acc, x) => acc + Number(x.price), 0),
                 count: s.length,
             };
         })
@@ -167,18 +167,19 @@ export function PlayerModal() {
     }, [soldList, playersMap, roomPlayers]);
 
     const handleSetMaxBid = (p: Player) => {
+        const curMax = watchMax[String(p.id)];
         openDialog({
             mode: 'prompt',
             title: `Private Max Bid — ${p.name}`,
             message: 'Set your personal ceiling (in Cr) so the stage warns you if bidding goes higher. Leave blank to clear.',
             inputType: 'number',
             placeholder: 'e.g. 14.5',
-            defaultValue: watchMax[p.id] ? String(watchMax[p.id]) : '',
+            defaultValue: curMax ? String(curMax) : '',
             confirmLabel: 'Save Limit',
             onConfirm: (val) => {
                 const num = Number(val);
                 if (!val || !val.trim() || Number.isNaN(num) || num <= 0) {
-                    setWatchMaxPrice(p.id, null);
+                    setWatchMaxPrice(p.id, 0);
                 } else {
                     setWatchMaxPrice(p.id, num);
                 }
@@ -213,7 +214,7 @@ export function PlayerModal() {
                                 onClick={() => {
                                     audio.click();
                                     exportAuctionCsv(code, roomPlayers, playersMap);
-                                    pushToast('📥 Auction CSV exported!', 'success', 1800);
+                                    pushToast('📥 Auction CSV exported!', 'success');
                                 }}
                                 className="app-soft inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-amber-300 active:scale-95"
                             >
@@ -305,11 +306,11 @@ export function PlayerModal() {
                                                     </span>
                                                 </div>
                                                 {group.players.map((p) => {
-                                                    const starred = watchlist.includes(p.id);
-                                                    const maxLimit = watchMax[p.id];
+                                                    const starred = Boolean(watchlist[String(p.id)]);
+                                                    const maxLimit = watchMax[String(p.id)];
                                                     return (
                                                         <div
-                                                            key={p.id}
+                                                            key={String(p.id)}
                                                             className="app-soft flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs"
                                                         >
                                                             <button
@@ -368,7 +369,7 @@ export function PlayerModal() {
                                                 >
                                                     {records.topBuy.team}
                                                 </span>{' '}
-                                                <b>{playersMap[records.topBuy.pid]?.name}</b> —{' '}
+                                                <b>{playersMap[String(records.topBuy.pid)]?.name}</b> —{' '}
                                                 <b className="text-emerald-400">
                                                     {formatCr(records.topBuy.price)}
                                                 </b>
@@ -376,7 +377,7 @@ export function PlayerModal() {
                                             {records.steal && (
                                                 <div>
                                                     💎 <b>Value Steal:</b>{' '}
-                                                    <b>{playersMap[records.steal.pid]?.name}</b> (
+                                                    <b>{playersMap[String(records.steal.pid)]?.name}</b> (
                                                     {records.steal.team}) —{' '}
                                                     <b className="text-emerald-400">
                                                         {formatCr(records.steal.price)}
@@ -400,10 +401,10 @@ export function PlayerModal() {
                                         </p>
                                     ) : (
                                         soldList.map((row) => {
-                                            const p = playersMap[row.pid]!;
+                                            const p = playersMap[String(row.pid)]!;
                                             return (
                                                 <div
-                                                    key={row.pid}
+                                                    key={String(row.pid)}
                                                     className="app-soft flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs"
                                                 >
                                                     <MiniRoleBadges player={p} />
@@ -435,10 +436,10 @@ export function PlayerModal() {
                                     </p>
                                 ) : (
                                     unsoldList.map((row) => {
-                                        const p = playersMap[row.pid]!;
+                                        const p = playersMap[String(row.pid)]!;
                                         return (
                                             <div
-                                                key={row.pid}
+                                                key={String(row.pid)}
                                                 className="app-soft flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs"
                                             >
                                                 <MiniRoleBadges player={p} />

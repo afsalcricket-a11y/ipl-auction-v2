@@ -12,7 +12,7 @@ import {
 } from '../types/auction';
 
 interface PracticeSold {
-    pid: number;
+    pid: number | string;
     team: TeamCode;
     price: number;
 }
@@ -61,16 +61,16 @@ export function PracticeRoom({ onExit }: { onExit: () => void }) {
         const fallbackPool: Player[] = stars.length
             ? stars
             : [
-                { id: 1, name: 'Virat Kohli', role: 'Batter', country: 'India', base: 2 },
-                { id: 2, name: 'Jasprit Bumrah', role: 'Bowler (pace)', country: 'India', base: 2 },
-                { id: 3, name: 'Heinrich Klaasen', role: 'WK-Batter', country: 'South Africa', base: 2 },
-                { id: 4, name: 'Rashid Khan', role: 'Bowler (spin)', country: 'Afghanistan', base: 2 },
-                { id: 5, name: 'Hardik Pandya', role: 'All-rounder', country: 'India', base: 2 },
+                { id: 1, name: 'Virat Kohli', role: 'Batter', country: 'India', base: 2, set_order: 1, set_name: 'Marquee' },
+                { id: 2, name: 'Jasprit Bumrah', role: 'Bowler (pace)', country: 'India', base: 2, set_order: 1, set_name: 'Marquee' },
+                { id: 3, name: 'Heinrich Klaasen', role: 'WK-Batter', country: 'South Africa', base: 2, set_order: 1, set_name: 'Marquee' },
+                { id: 4, name: 'Rashid Khan', role: 'Bowler (spin)', country: 'Afghanistan', base: 2, set_order: 1, set_name: 'Marquee' },
+                { id: 5, name: 'Hardik Pandya', role: 'All-rounder', country: 'India', base: 2, set_order: 1, set_name: 'Marquee' },
             ];
 
         setPool(fallbackPool);
         setIndex(0);
-        setCurBid(fallbackPool[0].base);
+        setCurBid(Number(fallbackPool[0].base ?? fallbackPool[0].base_price ?? 0.5));
         setBidder(null);
         setTimeLeft(5.0);
         setPurses({
@@ -118,7 +118,7 @@ export function PracticeRoom({ onExit }: { onExit: () => void }) {
                         setIndex((i) => {
                             const nxtIdx = i + 1;
                             if (pool[nxtIdx]) {
-                                setCurBid(pool[nxtIdx].base);
+                                setCurBid(Number(pool[nxtIdx].base ?? pool[nxtIdx].base_price ?? 0.5));
                                 setBidder(null);
                                 setTimeLeft(5.0);
                             }
@@ -143,10 +143,11 @@ export function PracticeRoom({ onExit }: { onExit: () => void }) {
             const bots = [botA, botB].filter((b) => b !== bidder);
             const chosen = bots[Math.floor(Math.random() * bots.length)];
             if (!chosen) return;
+            const baseAmt = Number(currentPlayer.base ?? currentPlayer.base_price ?? 0.5);
             const nb = bidder
                 ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
-                : currentPlayer.base;
-            const maxVal = Math.min(22, currentPlayer.base * 7.5);
+                : baseAmt;
+            const maxVal = Math.min(22, baseAmt * 7.5);
             if (nb <= maxVal && purses[chosen] >= nb) {
                 audio.bid();
                 setCurBid(nb);
@@ -160,9 +161,10 @@ export function PracticeRoom({ onExit }: { onExit: () => void }) {
 
     const handleMyBid = () => {
         if (!currentPlayer || banner || bidder === myTeam) return;
+        const baseAmt = Number(currentPlayer.base ?? currentPlayer.base_price ?? 0.5);
         const nb = bidder
             ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
-            : currentPlayer.base;
+            : baseAmt;
         if (purses[myTeam] < nb) return;
         audio.bid();
         setCurBid(nb);
@@ -224,7 +226,7 @@ export function PracticeRoom({ onExit }: { onExit: () => void }) {
     const active3: TeamCode[] = [myTeam, botA, botB];
     const nextBid = bidder
         ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
-        : currentPlayer?.base || 0.2;
+        : Number(currentPlayer?.base ?? currentPlayer?.base_price ?? 0.2);
 
     return (
         <div className="space-y-3">

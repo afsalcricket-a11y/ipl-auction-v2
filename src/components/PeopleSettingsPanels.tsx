@@ -53,7 +53,7 @@ export function PeoplePanel() {
                                 defaultValue=""
                                 onChange={(e) => {
                                     if (e.target.value && m.team) {
-                                        void transferTeam(m.team, e.target.value);
+                                        void transferTeam(e.target.value, m.team);
                                     }
                                 }}
                                 className="app-soft rounded-lg px-2 py-1 text-[11px]"

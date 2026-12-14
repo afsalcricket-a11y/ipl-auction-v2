@@ -289,8 +289,10 @@ export const cloudTransport: AuctionTransport = {
             6500
         );
         const map = Object.fromEntries(tables.map((t, i) => [t, results[i]]));
+        const room = (map.rooms as Room | null) ?? null;
         return {
-            rooms: (map.rooms as Room | null) ?? null,
+            room,
+            rooms: room ? [room] : [],
             members: (map.members as Member[]) ?? [],
             room_teams: (map.room_teams as RoomTeam[]) ?? [],
             room_players: (map.room_players as RoomPlayer[]) ?? [],

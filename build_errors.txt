@@ -1,0 +1,134 @@
+﻿src/components/LiveStage.tsx(192,61): error TS2554: Expected 0 arguments, but got 1.
+src/components/LiveStage.tsx(199,61): error TS2554: Expected 0 arguments, but got 1.
+src/components/LiveStage.tsx(515,67): error TS7053: Element implicitly has an 'any' type because expression of type 'any' can't be used to index type 'Record<TeamCode, string>'.
+src/components/LiveStage.tsx(569,38): error TS7053: Element implicitly has an 'any' type because expression of type 'any' can't be used to index type 'Record<TeamCode, string>'.
+src/components/LiveStage.tsx(570,58): error TS2554: Expected 2-3 arguments, but got 5.
+src/components/LiveStage.tsx(572,31): error TS2349: This expression is not callable.
+  Type 'Boolean' has no call signatures.
+src/components/LiveStage.tsx(576,70): error TS2365: Operator '>=' cannot be applied to types '{ team: TeamCode; amount: number; ts: number; }[]' and 'number'.
+src/components/LiveStage.tsx(589,32): error TS2345: Argument of type 'Room' is not assignable to parameter of type 'RoomTeam[]'.
+  Type 'Room' is missing the following properties from type 'RoomTeam[]': length, pop, push, concat, and 29 more.
+src/components/OfflineAiArena.tsx(71,19): error TS2345: Argument of type 'number | undefined' is not assignable to parameter of type 'SetStateAction<number>'.
+  Type 'undefined' is not assignable to type 'SetStateAction<number>'.
+src/components/OfflineAiArena.tsx(123,43): error TS2345: Argument of type 'number | undefined' is not assignable to parameter of type 'SetStateAction<number>'.
+  Type 'undefined' is not assignable to type 'SetStateAction<number>'.
+src/components/OfflineAiArena.tsx(157,17): error TS18048: 'currentPlayer.base' is possibly 'undefined'.
+src/components/OfflineAiArena.tsx(160,37): error TS18048: 'nb' is possibly 'undefined'.
+src/components/OfflineAiArena.tsx(160,66): error TS18048: 'nb' is possibly 'undefined'.
+src/components/OfflineAiArena.tsx(162,27): error TS2345: Argument of type 'number | undefined' is not assignable to parameter of type 'SetStateAction<number>'.
+  Type 'undefined' is not assignable to type 'SetStateAction<number>'.
+src/components/OfflineAiArena.tsx(187,47): error TS18048: 'nb' is possibly 'undefined'.
+src/components/OfflineAiArena.tsx(189,19): error TS2345: Argument of type 'number | undefined' is not assignable to parameter of type 'SetStateAction<number>'.
+  Type 'undefined' is not assignable to type 'SetStateAction<number>'.
+src/components/Overlays.tsx(7,7): error TS2741: Property 'warn' is missing in type '{ info: string; bid: string; rtm: string; success: string; error: string; }' but required in type 'Record<ToastKind, string>'.
+src/components/Overlays.tsx(47,29): error TS2339: Property 'defaultValue' does not exist on type 'DialogConfig'.
+src/components/Overlays.tsx(56,17): error TS2367: This comparison appears to be unintentional because the types '"confirm" | "alert"' and '"prompt"' have no overlap.
+src/components/Overlays.tsx(56,17): error TS2554: Expected 0 arguments, but got 1.
+src/components/Overlays.tsx(65,17): error TS2339: Property 'onCancel' does not exist on type 'DialogConfig'.
+src/components/Overlays.tsx(102,26): error TS2367: This comparison appears to be unintentional because the types '"confirm" | "alert"' and '"prompt"' have no overlap.
+src/components/Overlays.tsx(104,46): error TS2339: Property 'inputType' does not exist on type 'DialogConfig'.
+src/components/Overlays.tsx(106,53): error TS2339: Property 'placeholder' does not exist on type 'DialogConfig'.
+src/components/Overlays.tsx(117,30): error TS2367: This comparison appears to be unintentional because the types '"confirm" | "alert"' and '"info"' have no overlap.
+src/components/Overlays.tsx(123,45): error TS2339: Property 'cancelLabel' does not exist on type 'DialogConfig'.
+src/components/Overlays.tsx(130,143): error TS2339: Property 'danger' does not exist on type 'DialogConfig'.
+src/components/PeopleSettingsPanels.tsx(4,5): error TS2305: Module '"../types/auction"' has no exported member 'RET_PLANS'.
+src/components/PeopleSettingsPanels.tsx(6,10): error TS2724: '"../types/auction"' has no exported member named 'RetentionPlanKey'. Did you mean 'RetentionPlan'?
+src/components/PeopleSettingsPanels.tsx(56,67): error TS2345: Argument of type 'string' is not assignable to parameter of type 'TeamCode | null'.
+src/components/PeopleSettingsPanels.tsx(79,41): error TS2353: Object literal may only specify known properties, and 'danger' does not exist in type 'DialogConfig'.
+src/components/PeopleSettingsPanels.tsx(281,41): error TS2353: Object literal may only specify known properties, and 'danger' does not exist in type 'DialogConfig'.
+src/components/PlayerModal.tsx(11,10): error TS2305: Module '"../types/auction"' has no exported member 'ModalTab'.
+src/components/PlayerModal.tsx(120,42): error TS2345: Argument of type 'Record<string, boolean>' is not assignable to parameter of type 'number[]'.
+  Type 'Record<string, boolean>' is missing the following properties from type 'number[]': length, pop, push, concat, and 29 more.
+src/components/PlayerModal.tsx(171,13): error TS2322: Type '"prompt"' is not assignable to type '"confirm" | "alert"'.
+src/components/PlayerModal.tsx(178,13): error TS2322: Type '(val: any) => void' is not assignable to type '() => void | Promise<void>'.
+  Target signature provides too few arguments. Expected 1 or more, but got 0.
+src/components/PlayerModal.tsx(178,25): error TS7006: Parameter 'val' implicitly has an 'any' type.
+src/components/PlayerModal.tsx(181,44): error TS2345: Argument of type 'null' is not assignable to parameter of type 'number'.
+src/components/PlayerModal.tsx(216,86): error TS2554: Expected 1-2 arguments, but got 3.
+src/components/PlayerModal.tsx(273,59): error TS2345: Argument of type 'Record<string, boolean>' is not assignable to parameter of type 'number[]'.
+  Type 'Record<string, boolean>' is missing the following properties from type 'number[]': length, pop, push, concat, and 29 more.
+src/components/PlayerModal.tsx(308,79): error TS2349: This expression is not callable.
+  Type 'Boolean' has no call signatures.
+src/components/PracticeRoom.tsx(73,19): error TS2345: Argument of type 'number | undefined' is not assignable to parameter of type 'SetStateAction<number>'.
+  Type 'undefined' is not assignable to type 'SetStateAction<number>'.
+src/components/PracticeRoom.tsx(121,43): error TS2345: Argument of type 'number | undefined' is not assignable to parameter of type 'SetStateAction<number>'.
+  Type 'undefined' is not assignable to type 'SetStateAction<number>'.
+src/components/PracticeRoom.tsx(149,41): error TS18048: 'currentPlayer.base' is possibly 'undefined'.
+src/components/PracticeRoom.tsx(150,17): error TS18048: 'nb' is possibly 'undefined'.
+src/components/PracticeRoom.tsx(150,51): error TS18048: 'nb' is possibly 'undefined'.
+src/components/PracticeRoom.tsx(152,27): error TS2345: Argument of type 'number | undefined' is not assignable to parameter of type 'SetStateAction<number>'.
+  Type 'undefined' is not assignable to type 'SetStateAction<number>'.
+src/components/PracticeRoom.tsx(166,30): error TS18048: 'nb' is possibly 'undefined'.
+src/components/PracticeRoom.tsx(168,19): error TS2345: Argument of type 'number | undefined' is not assignable to parameter of type 'SetStateAction<number>'.
+  Type 'undefined' is not assignable to type 'SetStateAction<number>'.
+src/components/SquadsPanel.tsx(25,5): error TS2305: Module '"../types/auction"' has no exported member 'TEAM_CITIES'.
+src/components/SquadsPanel.tsx(176,45): error TS2345: Argument of type 'Record<string, Player>' is not assignable to parameter of type 'TeamCode'.
+src/components/SquadsPanel.tsx(179,48): error TS2339: Property 'purse' does not exist on type '{ overall: number; score: number; grade: string; bat: number; batting: number; bowl: number; bowling?: number | undefined; ar: number; wk: number; balance: number; team: TeamCode; member: Member | undefined; counts: TeamCounts; }'.
+src/components/SquadsPanel.tsx(179,58): error TS2339: Property 'purse' does not exist on type '{ overall: number; score: number; grade: string; bat: number; batting: number; bowl: number; bowling?: number | undefined; ar: number; wk: number; balance: number; team: TeamCode; member: Member | undefined; counts: TeamCounts; }'.
+src/components/SquadsPanel.tsx(185,53): error TS2345: Argument of type 'Record<string, Player>' is not assignable to parameter of type 'TeamCode'.
+src/components/SquadsPanel.tsx(224,71): error TS2554: Expected 1-2 arguments, but got 3.
+src/components/SquadsPanel.tsx(243,76): error TS2554: Expected 1-2 arguments, but got 3.
+src/components/SquadsPanel.tsx(268,76): error TS2339: Property 'purse' does not exist on type '{ overall: number; score: number; grade: string; bat: number; batting: number; bowl: number; bowling?: number | undefined; ar: number; wk: number; balance: number; team: TeamCode; member: Member | undefined; counts: TeamCounts; }'.
+src/components/SquadsPanel.tsx(318,81): error TS2345: Argument of type 'Record<string, Player>' is not assignable to parameter of type 'TeamCode'.
+src/components/SquadsPanel.tsx(339,76): error TS2345: Argument of type 'Room' is not assignable to parameter of type 'RoomTeam[]'.
+  Type 'Room' is missing the following properties from type 'RoomTeam[]': length, pop, push, concat, and 29 more.
+src/components/SquadsPanel.tsx(510,71): error TS7006: Parameter 'row' implicitly has an 'any' type.
+src/components/SquadsPanel.tsx(510,76): error TS7006: Parameter 'idx' implicitly has an 'any' type.
+src/components/SquadsPanel.tsx(519,91): error TS7053: Element implicitly has an 'any' type because expression of type 'any' can't be used to index type 'Record<TeamCode, string>'.
+src/components/SquadsPanel.tsx(543,66): error TS7006: Parameter 'm' implicitly has an 'any' type.
+src/components/SquadsPanel.tsx(543,69): error TS7006: Parameter 'idx' implicitly has an 'any' type.
+src/components/SquadsPanel.tsx(586,65): error TS2345: Argument of type 'Record<string, Player>' is not assignable to parameter of type 'TeamCode'.
+src/components/SquadsPanel.tsx(666,78): error TS2345: Argument of type 'Room' is not assignable to parameter of type 'RoomTeam[]'.
+  Type 'Room' is missing the following properties from type 'RoomTeam[]': length, pop, push, concat, and 29 more.
+src/components/SquadsPanel.tsx(691,66): error TS2322: Type '(string | number)[]' is not assignable to type 'number[]'.
+  Type 'string | number' is not assignable to type 'number'.
+    Type 'string' is not assignable to type 'number'.
+src/components/SquadsPanel.tsx(802,53): error TS2322: Type '(string | number)[]' is not assignable to type 'number[]'.
+  Type 'string | number' is not assignable to type 'number'.
+    Type 'string' is not assignable to type 'number'.
+src/components/SquadsPanel.tsx(803,53): error TS2322: Type 'string | number | null' is not assignable to type 'number | undefined'.
+  Type 'null' is not assignable to type 'number | undefined'.
+src/components/SquadsPanel.tsx(804,53): error TS2322: Type 'string | number | null' is not assignable to type 'number | undefined'.
+  Type 'null' is not assignable to type 'number | undefined'.
+src/components/SquadsPanel.tsx(824,53): error TS2322: Type '(string | number)[]' is not assignable to type 'number[]'.
+  Type 'string | number' is not assignable to type 'number'.
+    Type 'string' is not assignable to type 'number'.
+src/components/SquadsPanel.tsx(825,53): error TS2322: Type 'string | number | null' is not assignable to type 'number | undefined'.
+  Type 'null' is not assignable to type 'number | undefined'.
+src/components/SquadsPanel.tsx(826,53): error TS2322: Type 'string | number | null' is not assignable to type 'number | undefined'.
+  Type 'null' is not assignable to type 'number | undefined'.
+src/components/TopBar.tsx(59,75): error TS2554: Expected 1-2 arguments, but got 3.
+src/components/TopBar.tsx(62,25): error TS2322: Type '"info"' is not assignable to type '"confirm" | "alert"'.
+src/components/TopBar.tsx(70,17): error TS2322: Type '"info"' is not assignable to type '"confirm" | "alert"'.
+src/components/TopBar.tsx(84,13): error TS2353: Object literal may only specify known properties, and 'danger' does not exist in type 'DialogConfig'.
+src/components/TopBar.tsx(98,22): error TS2345: Argument of type 'Room' is not assignable to parameter of type 'RoomTeam[]'.
+  Type 'Room' is missing the following properties from type 'RoomTeam[]': length, pop, push, concat, and 29 more.
+src/components/TopBar.tsx(100,30): error TS2345: Argument of type 'Room' is not assignable to parameter of type 'RoomTeam[]'.
+  Type 'Room' is missing the following properties from type 'RoomTeam[]': length, pop, push, concat, and 29 more.
+src/components/TopBar.tsx(242,30): error TS18049: 'room.max_bid' is possibly 'null' or 'undefined'.
+src/components/TradesChatPanels.tsx(7,5): error TS2305: Module '"../types/auction"' has no exported member 'REACTS'.
+src/components/TradesChatPanels.tsx(10,10): error TS2305: Module '"../types/auction"' has no exported member 'FeedFilter'.
+src/components/TradesChatPanels.tsx(11,10): error TS2305: Module '"../types/auction"' has no exported member 'ReactKey'.
+src/components/TradesChatPanels.tsx(54,48): error TS2345: Argument of type 'string | number' is not assignable to parameter of type 'string'.
+  Type 'number' is not assignable to type 'string'.
+src/components/TradesChatPanels.tsx(92,47): error TS2322: Type 'string | undefined' is not assignable to type 'string'.
+  Type 'undefined' is not assignable to type 'string'.
+src/components/TradesChatPanels.tsx(201,27): error TS2345: Argument of type 'string | number' is not assignable to parameter of type 'string'.
+  Type 'number' is not assignable to type 'string'.
+src/components/TradesChatPanels.tsx(432,70): error TS2322: Type 'string' is not assignable to type 'number'.
+src/components/TradesChatPanels.tsx(471,70): error TS2322: Type 'string' is not assignable to type 'number'.
+src/lib/posters.ts(3,5): error TS2305: Module '"../types/auction"' has no exported member 'TEAM_CITIES'.
+src/lib/transport.ts(5,5): error TS2305: Module '"../types/auction"' has no exported member 'AuctionMode'.
+src/lib/transport.ts(9,5): error TS2305: Module '"../types/auction"' has no exported member 'OpenRoom'.
+src/lib/transport.ts(11,5): error TS2724: '"../types/auction"' has no exported member named 'RetentionPlanKey'. Did you mean 'RetentionPlan'?
+src/lib/transport.ts(12,5): error TS2305: Module '"../types/auction"' has no exported member 'RetentionRow'.
+src/lib/transport.ts(13,5): error TS2305: Module '"../types/auction"' has no exported member 'RetLockRow'.
+src/lib/transport.ts(32,7): error TS2740: Type '{ rooms: string; members: string; room_teams: string; room_players: string; trades: string; chat: string; retention: string; ret_lock: string; }' is missing the following properties from type 'Record<RoomTableKey, string>': room, room_members, teams, players, and 4 more.
+src/store/useAuctionStore.ts(7,5): error TS2305: Module '"../types/auction"' has no exported member 'RET_PLANS'.
+src/store/useAuctionStore.ts(9,10): error TS2305: Module '"../types/auction"' has no exported member 'AuctionMode'.
+src/store/useAuctionStore.ts(13,10): error TS2305: Module '"../types/auction"' has no exported member 'FeedFilter'.
+src/store/useAuctionStore.ts(15,10): error TS2305: Module '"../types/auction"' has no exported member 'ModalTab'.
+src/store/useAuctionStore.ts(18,10): error TS2305: Module '"../types/auction"' has no exported member 'ReactKey'.
+src/store/useAuctionStore.ts(20,10): error TS2724: '"../types/auction"' has no exported member named 'RetentionPlanKey'. Did you mean 'RetentionPlan'?
+src/store/useAuctionStore.ts(21,10): error TS2305: Module '"../types/auction"' has no exported member 'RetentionRow'.
+src/store/useAuctionStore.ts(22,10): error TS2305: Module '"../types/auction"' has no exported member 'RetLockRow'.

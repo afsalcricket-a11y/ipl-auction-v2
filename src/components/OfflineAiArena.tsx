@@ -12,7 +12,7 @@ import {
 } from '../types/auction';
 
 interface OfflineSold {
-    pid: number;
+    pid: number | string;
     team: TeamCode;
     price: number;
 }
@@ -53,7 +53,9 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setActiveTeams(chosenTeams);
 
         const allLoaded = Object.values(playersMap).sort(
-            (a, b) => (a.set_order || 99) - (b.set_order || 99) || a.id - b.id
+            (a, b) =>
+                (a.set_order || 99) - (b.set_order || 99) ||
+                String(a.id).localeCompare(String(b.id), undefined, { numeric: true })
         );
 
         const fallbackPool: Player[] = allLoaded.length
@@ -68,7 +70,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
 
         setPool(fallbackPool);
         setIndex(0);
-        setCurBid(fallbackPool[0].base);
+        setCurBid(Number(fallbackPool[0].base ?? fallbackPool[0].base_price ?? 0.5));
         setBidder(null);
         setTimeLeft(5.0);
         setPurses({
@@ -120,7 +122,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         setIndex((i) => {
                             const nxtIdx = i + 1;
                             if (pool[nxtIdx]) {
-                                setCurBid(pool[nxtIdx].base);
+                                setCurBid(Number(pool[nxtIdx].base ?? pool[nxtIdx].base_price ?? 0.5));
                                 setBidder(null);
                                 setTimeLeft(5.0);
                             }
@@ -145,16 +147,17 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             const chosen = bots[Math.floor(Math.random() * bots.length)];
             if (!chosen) return;
 
+            const baseAmt = Number(currentPlayer.base ?? currentPlayer.base_price ?? 0.5);
             const nb = bidder
                 ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
-                : currentPlayer.base;
+                : baseAmt;
             const boughtCount = sold.filter((s) => s.team === chosen).length;
             const slotsNeeded = Math.max(0, 18 - boughtCount - 1);
             const safePurse = purses[chosen] - slotsNeeded * 0.3;
             const setOrd = currentPlayer.set_order || 8;
             const maxVal = Math.min(
                 22,
-                currentPlayer.base * (setOrd <= 3 ? 8 : 5)
+                baseAmt * (setOrd <= 3 ? 8 : 5)
             );
 
             if (boughtCount < 25 && nb <= maxVal && safePurse >= nb) {
@@ -180,9 +183,10 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
 
     const handleMyBid = () => {
         if (!currentPlayer || banner || bidder === myTeam) return;
+        const baseAmt = Number(currentPlayer.base ?? currentPlayer.base_price ?? 0.5);
         const nb = bidder
             ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
-            : currentPlayer.base;
+            : baseAmt;
         const myCount = sold.filter((s) => s.team === myTeam).length;
         if (myCount >= 25 || purses[myTeam] < nb) return;
         audio.bid();
@@ -277,7 +281,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
 
     const nextBid = bidder
         ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
-        : currentPlayer?.base || 0.2;
+        : Number(currentPlayer?.base ?? currentPlayer?.base_price ?? 0.2);
 
     return (
         <div className="space-y-3">
