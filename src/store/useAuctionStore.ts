@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { audio } from '../lib/audio';
+import { pickBestAiDecision } from '../lib/aiBrain';
 import * as transportLib from '../lib/transport';
 import {
     nextBidIncrement,
@@ -973,7 +974,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             ts: c.ts ?? c.created_at,
         })) as ChatMessage[];
 
-        // Trigger SOLD / UNSOLD audio & toast when room transitions to a result state
         if (
             normRoom.res_kind &&
             normRoom.res_pid &&
@@ -1014,7 +1014,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
     pullRoomFast: async () => {
         const now = Date.now();
-        if (now - lastFastPullMs < 800) return;
+        if (now - lastFastPullMs < 600) return;
         lastFastPullMs = now;
         await get().refreshRoom();
         const r = get().room;
@@ -1069,7 +1069,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             if (r.status === 'live') {
                 void get().tickAuction();
             }
-        }, 1600);
+        }, 900);
     },
 
     unsubscribeRoom: () => {
@@ -1422,27 +1422,45 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         if (!room || !myTeam) return;
 
         const pidStr = String(playerId);
-        const existing = roomPlayers.find(
-            (rp) => String(rp.pid) === pidStr && rp.team === myTeam && rp.is_retained
+        const existingRp = roomPlayers.find(
+            (rp) =>
+                (String(rp.pid) === pidStr || String(rp.player_id) === pidStr) &&
+                rp.team === myTeam &&
+                (rp.is_retained || rp.status === 'retained')
         );
         const rt = roomTeams.find((t) => t.team === myTeam);
         const currentRetained = roomPlayers.filter(
-            (rp) => rp.team === myTeam && rp.is_retained
+            (rp) => rp.team === myTeam && (rp.is_retained || rp.status === 'retained')
         );
 
-        if (existing) {
+        if (existingRp) {
+            const refund = Number(existingRp.price ?? existingRp.sold_price ?? 0);
             await supabase
                 .from('room_players')
-                .update({ team: null, status: 'pending', is_retained: false, price: 0, sold_price: 0 })
+                .update({
+                    team: null,
+                    status: 'pending',
+                    is_retained: false,
+                    price: 0,
+                    sold_price: 0,
+                })
                 .eq('room_code', room.code)
-                .eq('player_id', pidStr);
+                .eq('pid', existingRp.pid ?? pidStr);
 
+            await supabase
+                .from('room_retention')
+                .delete()
+                .eq('room_code', room.code)
+                .eq('team', myTeam)
+                .eq('pid', pidStr);
+
+            const nextCount = Math.max(0, currentRetained.length - 1);
+            const nextRtm = Math.max(0, 6 - nextCount);
             if (rt) {
-                const nextRtm = Math.min(6, Number(rt.rtm_left ?? 0) + 1);
                 await supabase
                     .from('room_teams')
                     .update({
-                        purse: Number(rt.purse) + Number(existing.price || 0),
+                        purse: Number((Number(rt.purse) + refund).toFixed(2)),
                         rtm: nextRtm,
                         rtm_left: nextRtm,
                     })
@@ -1451,33 +1469,61 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             }
         } else {
             if (currentRetained.length >= 6) {
-                throw new Error('Maximum 6 retentions allowed per franchise');
+                get().pushToast('Maximum 6 retentions allowed per franchise', 'warn');
+                return;
             }
             const pl = playersMap[pidStr];
             const plan = getActivePlan(room, get().selectedRetPlan);
             const cost = getCapHit(plan, currentRetained.length, pl);
             if (rt && Number(rt.purse) < cost) {
-                throw new Error('Insufficient purse for retention');
+                get().pushToast('Insufficient purse for retention', 'error');
+                return;
             }
 
-            await supabase
-                .from('room_players')
-                .update({
+            const targetRp = roomPlayers.find(
+                (rp) => String(rp.pid) === pidStr || String(rp.player_id) === pidStr
+            );
+
+            if (targetRp) {
+                await supabase
+                    .from('room_players')
+                    .update({
+                        team: myTeam,
+                        status: 'retained',
+                        is_retained: true,
+                        price: cost,
+                        sold_price: cost,
+                    })
+                    .eq('room_code', room.code)
+                    .eq('pid', targetRp.pid);
+            } else {
+                await supabase.from('room_players').insert({
+                    room: room.code,
+                    room_code: room.code,
+                    pid: pl?.id ?? pidStr,
+                    player_id: pidStr,
                     team: myTeam,
                     status: 'retained',
                     is_retained: true,
                     price: cost,
                     sold_price: cost,
-                })
-                .eq('room_code', room.code)
-                .eq('player_id', pidStr);
+                });
+            }
 
+            await supabase.from('room_retention').insert({
+                room_code: room.code,
+                team: myTeam,
+                pid: pidStr,
+                cost,
+            });
+
+            const nextCount = currentRetained.length + 1;
+            const nextRtm = Math.max(0, 6 - nextCount);
             if (rt) {
-                const nextRtm = Math.max(0, Number(rt.rtm_left ?? 6) - 1);
                 await supabase
                     .from('room_teams')
                     .update({
-                        purse: Number(rt.purse) - cost,
+                        purse: Number((Number(rt.purse) - cost).toFixed(2)),
                         rtm: nextRtm,
                         rtm_left: nextRtm,
                     })
@@ -1672,10 +1718,10 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
     },
 
     tickAuction: async () => {
-        const { room, uid, serverOffsetMs } = get();
+        const { room, uid, serverOffsetMs, playersMap, roomPlayers, roomTeams, retention } = get();
         if (!room || room.status !== 'live') return;
 
-        // 1. If showing SOLD/UNSOLD result banner and next_at has elapsed, host advances to next player
+        // 1. Advance after SOLD/UNSOLD banner
         if (!room.cur && room.next_at) {
             const left = Date.parse(String(room.next_at)) - (Date.now() + serverOffsetMs);
             if (left <= 0 && room.admin === uid && !advancingLot) {
@@ -1684,17 +1730,60 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             return;
         }
 
-        // 2. Ask Render backend to tick AI bids & timer
+        // 2. Host instant self-analyzing AI franchise bidding (Online vs AI mode)
+        const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
+        if (room.admin === uid && isAiRoom && room.cur && !room.rtm_on && !advancingLot) {
+            const curPlayer = playersMap[String(room.cur)];
+            const endsMs = room.ends_at ? Date.parse(String(room.ends_at)) : 0;
+            const leftMs = endsMs - (Date.now() + serverOffsetMs);
+            const totalMs = Number(room.bid_sec || 8) * 1000;
+
+            if (curPlayer && leftMs > 500 && totalMs - leftMs >= 450) {
+                const pick = pickBestAiDecision({
+                    aiTeams: get().getAiTeams(),
+                    player: curPlayer,
+                    roomPlayers,
+                    roomTeams,
+                    playersMap,
+                    retention,
+                    currentBid: Number(room.bid || 0),
+                    currentBidder: room.bidder ?? null,
+                });
+
+                if (pick && Math.random() < 0.85) {
+                    const newEnd = new Date(
+                        Date.now() + serverOffsetMs + Number(room.bid_sec || 8) * 1000
+                    ).toISOString();
+
+                    audio.bid();
+                    await supabase
+                        .from('rooms')
+                        .update({
+                            bid: pick.nextBid,
+                            cur_bid: pick.nextBid,
+                            bidder: pick.team,
+                            cur_team: pick.team,
+                            ends_at: newEnd,
+                            bid_end: newEnd,
+                        })
+                        .eq('code', room.code);
+
+                    await get().refreshRoom(room.code);
+                    return;
+                }
+            }
+        }
+
+        // 3. Ping Render backend & finalize expired lot if needed
         try {
             await callBackend(`/rooms/${room.code}/tick`, {});
         } catch {
-            // fallback to host client timer check below
+            // silent fallback
         }
 
-        // 3. Host fallback: if timer expired and backend hasn't closed the lot yet, finalize it
         if (room.admin === uid && room.cur && room.ends_at && !room.rtm_on && !advancingLot) {
             const left = Date.parse(String(room.ends_at)) - (Date.now() + serverOffsetMs);
-            if (left <= -400) {
+            if (left <= -300) {
                 if (room.bidder) {
                     await get().sellNow();
                 } else {

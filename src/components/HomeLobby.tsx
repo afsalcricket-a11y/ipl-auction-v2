@@ -12,7 +12,7 @@ import {
     Users,
 } from 'lucide-react';
 import { audio } from '../lib/audio';
-import { useAuctionStore } from '../store/useAuctionStore';
+import { getActivePlan, getCapHit, useAuctionStore } from '../store/useAuctionStore';
 import {
     formatCr,
     TEAM_COLORS,
@@ -332,7 +332,7 @@ export function LobbyScreen() {
     if (!room) return null;
 
     if (showRetention && room.mode === 'm2') {
-        return <RetentionScreen />;
+        return <RetentionScreen onBackToLobby={() => setShowRetention(false)} />;
     }
 
     const isLoading = Boolean(busy || store.loading);
@@ -557,16 +557,24 @@ export function LobbyScreen() {
 }
 
 // ==================== 3. RETENTION SCREEN ====================
-export function RetentionScreen() {
+export function RetentionScreen({
+    onBackToLobby,
+}: {
+    onBackToLobby?: () => void;
+} = {}) {
     const store = useAuctionStore() as any;
     const room = useAuctionStore((s) => s.room);
     const uid = useAuctionStore((s) => s.uid);
     const roomPlayers = useAuctionStore((s) => s.roomPlayers);
     const roomTeams = useAuctionStore((s) => s.roomTeams);
+    const retention = useAuctionStore((s) => s.retention);
+    const playersMap = useAuctionStore((s) => s.playersMap);
+    const selectedRetPlan = useAuctionStore((s) => s.selectedRetPlan);
     const getMyTeam = useAuctionStore((s) => s.getMyTeam);
     const leaveRoom = useAuctionStore((s) => s.leaveRoom);
 
     const [query, setQuery] = useState('');
+    const [busyPid, setBusyPid] = useState<string | null>(null);
 
     if (!room) return null;
 
@@ -579,10 +587,46 @@ export function RetentionScreen() {
     const myTeam = getMyTeam();
     const isHost = room.admin === uid;
     const myRoomTeam = roomTeams.find((rt) => rt.team === myTeam);
-    const retainedRows = roomPlayers.filter(
-        (rp) => rp.team === myTeam && rp.is_retained
+    const plan = getActivePlan(room, selectedRetPlan);
+
+    // Combine retained entries from both room_players and room_retention so nothing is ever missed
+    const retainedIdSet = new Set<string>();
+    const retainedEntries: { pid: string; name: string; cost: number }[] = [];
+
+    for (const rp of roomPlayers) {
+        if (rp.team === myTeam && (rp.is_retained || rp.status === 'retained')) {
+            const key = String(rp.pid ?? rp.player_id);
+            if (key && !retainedIdSet.has(key)) {
+                retainedIdSet.add(key);
+                retainedEntries.push({
+                    pid: key,
+                    name: playersMap[key]?.name || `Player #${key}`,
+                    cost: Number(rp.price ?? rp.sold_price ?? 0),
+                });
+            }
+        }
+    }
+    for (const ret of retention) {
+        if (ret.team === myTeam) {
+            const key = String(ret.pid);
+            if (key && !retainedIdSet.has(key)) {
+                retainedIdSet.add(key);
+                retainedEntries.push({
+                    pid: key,
+                    name: playersMap[key]?.name || `Player #${key}`,
+                    cost: Number((ret as any).cost ?? (ret as any).price ?? 0),
+                });
+            }
+        }
+    }
+
+    // 0 retained = 6 RTM cards; 3 retained = 3 RTM cards; 6 retained = 0 RTM cards
+    const rtmRemaining = Math.max(0, 6 - retainedEntries.length);
+    const nextSlabCost = getCapHit(
+        plan,
+        retainedEntries.length,
+        null
     );
-    const retainedIds = new Set(retainedRows.map((r) => String(r.player_id)));
 
     const teamPool = playersList.filter((p: Player) => {
         const prev = p.prev_team || p.team26 || p.cur_team;
@@ -596,25 +640,67 @@ export function RetentionScreen() {
     return (
         <div className="mx-auto max-w-2xl space-y-4 p-3 pb-10">
             <div className="app-card space-y-3 rounded-2xl border border-sky-500/30 p-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                         <h2 className="text-lg font-extrabold text-sky-300">
-                            Retention Phase — {myTeam ?? 'Spectator'}
+                            Retention &amp; RTM Phase — {myTeam ?? 'Spectator'}
                         </h2>
                         <p className="text-xs text-[var(--text-muted)]">
-                            Retained: {retainedRows.length}/6 • Purse:{' '}
-                            {formatCr(Number(myRoomTeam?.purse ?? 120))} • RTM Left:{' '}
-                            {myRoomTeam?.rtm_left ?? 6 - retainedRows.length}
+                            Retained: <b className="text-white">{retainedEntries.length}/6</b> •
+                            Purse:{' '}
+                            <b className="text-emerald-400">
+                                {formatCr(Number(myRoomTeam?.purse ?? 120))}
+                            </b>{' '}
+                            • RTM Cards Available:{' '}
+                            <b className="text-amber-400">{rtmRemaining}</b>
                         </p>
                     </div>
-                    <button
-                        type="button"
-                        onClick={() => leaveRoom()}
-                        className="rounded-xl border border-red-500/40 bg-red-950/40 p-2 text-red-300"
-                        title="Leave Room"
-                    >
-                        <LogOut className="h-4 w-4" />
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                        {onBackToLobby && (
+                            <button
+                                type="button"
+                                onClick={onBackToLobby}
+                                className="rounded-xl border border-white/15 bg-black/40 px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-amber-400/50"
+                            >
+                                ← Teams
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={() => leaveRoom()}
+                            className="rounded-xl border border-red-500/40 bg-red-950/40 p-2 text-red-300"
+                            title="Leave Room"
+                        >
+                            <LogOut className="h-4 w-4" />
+                        </button>
+                    </div>
+                </div>
+
+                {/* Retained Players & RTM Summary Strip */}
+                <div className="rounded-xl border border-sky-400/25 bg-sky-950/25 p-2.5 text-xs">
+                    <div className="mb-1.5 flex items-center justify-between font-bold text-sky-200">
+                        <span>Your Retained Squad ({retainedEntries.length}/6)</span>
+                        <span className="text-amber-300">
+                            {rtmRemaining} RTM {rtmRemaining === 1 ? 'Card' : 'Cards'} Ready
+                        </span>
+                    </div>
+                    {retainedEntries.length === 0 ? (
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                            No players retained yet — all <b>6 RTM cards</b> and{' '}
+                            <b>₹120 Cr</b> purse are available for the live auction.
+                        </div>
+                    ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                            {retainedEntries.map((item) => (
+                                <span
+                                    key={item.pid}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-extrabold text-emerald-200"
+                                >
+                                    ✓ {item.name} ({formatCr(item.cost)})
+                                </span>
+                            ))}
+                        </div>
+                    )}
                 </div>
 
                 <input
@@ -626,29 +712,60 @@ export function RetentionScreen() {
                 />
 
                 <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
-                    {teamPool.slice(0, 40).map((p: Player) => {
-                        const isRetained = retainedIds.has(String(p.id));
+                    {teamPool.slice(0, 60).map((p: Player) => {
+                        const pidStr = String(p.id);
+                        const isRetained = retainedIdSet.has(pidStr);
+                        const slabCost = isRetained
+                            ? retainedEntries.find((e) => e.pid === pidStr)?.cost ?? 0
+                            : getCapHit(plan, retainedEntries.length, p);
+
                         return (
                             <div
-                                key={String(p.id)}
-                                className="flex items-center justify-between rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs"
+                                key={pidStr}
+                                className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs transition ${isRetained
+                                        ? 'border-emerald-400/50 bg-emerald-950/35'
+                                        : 'border-white/10 bg-black/30'
+                                    }`}
                             >
                                 <div>
-                                    <div className="font-bold text-white">{p.name}</div>
+                                    <div className="flex items-center gap-1.5 font-bold text-white">
+                                        {p.name}
+                                        {p.uncapped && (
+                                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-300">
+                                                UNCAPPED
+                                            </span>
+                                        )}
+                                    </div>
                                     <div className="text-[11px] text-[var(--text-muted)]">
-                                        {p.role} • {p.country} • Base {formatCr(p.base_price ?? p.base)}
+                                        {p.role} • {p.country} •{' '}
+                                        {isRetained
+                                            ? `Retained at ${formatCr(slabCost)}`
+                                            : `Retention Slab: ${formatCr(slabCost || nextSlabCost)}`}
                                     </div>
                                 </div>
                                 {myTeam && !myRoomTeam?.ret_done && (
                                     <button
                                         type="button"
-                                        onClick={() => store.toggleRetention?.(p.id)}
-                                        className={`rounded-lg px-3 py-1.5 font-extrabold transition ${isRetained
+                                        disabled={busyPid === pidStr}
+                                        onClick={async () => {
+                                            setBusyPid(pidStr);
+                                            try {
+                                                audio.click();
+                                                await store.toggleRetention?.(p.id);
+                                            } finally {
+                                                setBusyPid(null);
+                                            }
+                                        }}
+                                        className={`rounded-lg px-3 py-1.5 font-extrabold transition disabled:opacity-50 ${isRetained
                                                 ? 'bg-emerald-500 text-slate-950'
                                                 : 'border border-sky-400/50 text-sky-300 hover:bg-sky-500/20'
                                             }`}
                                     >
-                                        {isRetained ? 'Retained ✓' : 'Retain'}
+                                        {busyPid === pidStr
+                                            ? '...'
+                                            : isRetained
+                                                ? 'Retained ✓'
+                                                : 'Retain'}
                                     </button>
                                 )}
                             </div>
@@ -664,7 +781,8 @@ export function RetentionScreen() {
                             className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/50 bg-sky-500/20 px-4 py-2 text-xs font-extrabold text-sky-200"
                         >
                             <Lock className="h-3.5 w-3.5" />
-                            Lock My Retentions
+                            Lock My Retentions ({retainedEntries.length} Retained · {rtmRemaining}{' '}
+                            RTM)
                         </button>
                     )}
 

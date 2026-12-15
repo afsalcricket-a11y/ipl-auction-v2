@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Bot, Gavel, RotateCcw, WifiOff } from 'lucide-react';
 import { audio } from '../lib/audio';
+import { auditSquad, evaluateFranchiseBid } from '../lib/aiBrain';
 import { useAuctionStore } from '../store/useAuctionStore';
 import {
     formatCr,
@@ -44,6 +45,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     });
     const [sold, setSold] = useState<OfflineSold[]>([]);
     const [banner, setBanner] = useState<string | null>(null);
+    const [aiNote, setAiNote] = useState<string | null>(null);
 
     const startOfflineAuction = () => {
         audio.click();
@@ -61,11 +63,11 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         const fallbackPool: Player[] = allLoaded.length
             ? allLoaded
             : [
-                { id: 1, name: 'Virat Kohli', role: 'Batter', country: 'India', base: 2, set_order: 1, set_name: 'Marquee' },
-                { id: 2, name: 'Jasprit Bumrah', role: 'Bowler (pace)', country: 'India', base: 2, set_order: 1, set_name: 'Marquee' },
-                { id: 3, name: 'Heinrich Klaasen', role: 'WK-Batter', country: 'South Africa', base: 2, set_order: 1, set_name: 'Marquee' },
-                { id: 4, name: 'Rashid Khan', role: 'Bowler (spin)', country: 'Afghanistan', base: 2, set_order: 1, set_name: 'Marquee' },
-                { id: 5, name: 'Hardik Pandya', role: 'All-rounder', country: 'India', base: 2, set_order: 1, set_name: 'Marquee' },
+                { id: 1, name: 'Virat Kohli', role: 'Batter', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 96 },
+                { id: 2, name: 'Jasprit Bumrah', role: 'Bowler (pace)', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 97 },
+                { id: 3, name: 'Heinrich Klaasen', role: 'WK-Batter', country: 'South Africa', base: 2, set_order: 1, set_name: 'Marquee', rating: 93 },
+                { id: 4, name: 'Rashid Khan', role: 'Bowler (spin)', country: 'Afghanistan', base: 2, set_order: 1, set_name: 'Marquee', rating: 95 },
+                { id: 5, name: 'Hardik Pandya', role: 'All-rounder', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 92 },
             ];
 
         setPool(fallbackPool);
@@ -87,6 +89,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         });
         setSold([]);
         setBanner(null);
+        setAiNote(null);
         setStarted(true);
     };
 
@@ -119,6 +122,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     }
                     setTimeout(() => {
                         setBanner(null);
+                        setAiNote(null);
                         setIndex((i) => {
                             const nxtIdx = i + 1;
                             if (pool[nxtIdx]) {
@@ -137,35 +141,51 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         return () => clearInterval(timer);
     }, [started, currentPlayer, banner, bidder, curBid, pool]);
 
+    // Self-analyzing Franchise AI bidding engine
     useEffect(() => {
         if (!started || !currentPlayer || banner) return;
-        if (bidder !== myTeam && bidder !== null && Math.random() < 0.42) return;
+        if (bidder !== myTeam && bidder !== null && Math.random() < 0.2) return;
 
-        const delay = 550 + Math.random() * 850;
+        const delay = 220 + Math.random() * 320;
         const t = setTimeout(() => {
             const bots = activeTeams.filter((b) => b !== myTeam && b !== bidder);
-            const chosen = bots[Math.floor(Math.random() * bots.length)];
-            if (!chosen) return;
+            if (!bots.length) return;
 
-            const baseAmt = Number(currentPlayer.base ?? currentPlayer.base_price ?? 0.5);
-            const nb = bidder
-                ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
-                : baseAmt;
-            const boughtCount = sold.filter((s) => s.team === chosen).length;
-            const slotsNeeded = Math.max(0, 18 - boughtCount - 1);
-            const safePurse = purses[chosen] - slotsNeeded * 0.3;
-            const setOrd = currentPlayer.set_order || 8;
-            const maxVal = Math.min(
-                22,
-                baseAmt * (setOrd <= 3 ? 8 : 5)
-            );
+            const remainingPlayersCount = Math.max(0, pool.length - index - 1);
 
-            if (boughtCount < 25 && nb <= maxVal && safePurse >= nb) {
-                audio.bid();
-                setCurBid(nb);
-                setBidder(chosen);
-                setTimeLeft(5.0);
-            }
+            const candidates = bots
+                .map((bot) => {
+                    const rosterPlayers = sold
+                        .filter((s) => s.team === bot)
+                        .map((s) => pool.find((p) => String(p.id) === String(s.pid)))
+                        .filter((p): p is Player => Boolean(p));
+
+                    return {
+                        bot,
+                        ...evaluateFranchiseBid({
+                            team: bot,
+                            player: currentPlayer,
+                            purse: purses[bot],
+                            rosterPlayers,
+                            currentBid: curBid,
+                            currentBidder: bidder,
+                            remainingPlayersCount,
+                        }),
+                    };
+                })
+                .filter((c) => c.shouldBid)
+                .sort((a, b) => b.maxValuation - a.maxValuation);
+
+            if (!candidates.length) return;
+
+            const topTwo = candidates.slice(0, 2);
+            const chosen = topTwo[Math.floor(Math.random() * topTwo.length)];
+
+            audio.bid();
+            setCurBid(chosen.nextBid);
+            setBidder(chosen.bot);
+            setAiNote(chosen.reason);
+            setTimeLeft(5.0);
         }, delay);
 
         return () => clearTimeout(t);
@@ -179,6 +199,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         activeTeams,
         purses,
         sold,
+        pool,
+        index,
     ]);
 
     const handleMyBid = () => {
@@ -192,6 +214,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         audio.bid();
         setCurBid(nb);
         setBidder(myTeam);
+        setAiNote(`${myTeam} (You) raised the bid`);
         setTimeLeft(5.0);
     };
 
@@ -217,8 +240,9 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     🤖 Offline vs AI Arena
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                    Play solo against smart AI franchises with zero internet or server
-                    usage. Choose 10 teams (full IPL) or 3 teams (quick duel):
+                    Play solo against self-analyzing AI franchises that track their own
+                    role gaps, overseas quotas, and purse balance. Choose 10 teams or 3
+                    teams:
                 </p>
 
                 <div className="grid grid-cols-2 gap-2 text-xs">
@@ -232,7 +256,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     >
                         <div>🏟️ 10 Teams (Full IPL)</div>
                         <div className="text-[11px] font-normal text-[var(--text-muted)]">
-                            You + 9 AI Bots
+                            You + 9 Smart AI Bots
                         </div>
                     </button>
                     <button
@@ -245,7 +269,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     >
                         <div>⚡ 3 Teams (Fast Duel)</div>
                         <div className="text-[11px] font-normal text-[var(--text-muted)]">
-                            You + 2 AI Bots
+                            You + 2 Smart AI Bots
                         </div>
                     </button>
                 </div>
@@ -307,26 +331,37 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 </button>
             </div>
 
-            {/* Active Teams Purse Strip */}
+            {/* Active Teams Purse & Squad Composition Strip */}
             <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1 text-xs">
-                {activeTeams.map((t) => (
-                    <div
-                        key={t}
-                        className="app-card min-w-[92px] shrink-0 rounded-xl p-2 text-center"
-                        style={{ borderTop: `3px solid ${TEAM_COLORS[t]}` }}
-                    >
-                        <div className="flex items-center justify-center gap-1 font-extrabold">
-                            {t !== myTeam && <Bot className="h-3 w-3 text-amber-400" />}
-                            {t}
+                {activeTeams.map((t) => {
+                    const roster = sold
+                        .filter((s) => s.team === t)
+                        .map((s) => pool.find((p) => String(p.id) === String(s.pid)))
+                        .filter((p): p is Player => Boolean(p));
+                    const audit = auditSquad(roster);
+
+                    return (
+                        <div
+                            key={t}
+                            className="app-card min-w-[104px] shrink-0 rounded-xl p-2 text-center"
+                            style={{ borderTop: `3px solid ${TEAM_COLORS[t]}` }}
+                        >
+                            <div className="flex items-center justify-center gap-1 font-extrabold">
+                                {t !== myTeam && <Bot className="h-3 w-3 text-amber-400" />}
+                                {t}
+                            </div>
+                            <div className="font-bold text-emerald-400">
+                                {formatCr(purses[t])}
+                            </div>
+                            <div className="text-[10px] text-[var(--text-muted)]">
+                                {audit.total}/25 · OS {audit.os}/8
+                            </div>
+                            <div className="text-[9px] text-slate-400">
+                                {audit.bat + audit.wk}B · {audit.ar}A · {audit.pace + audit.spin}W
+                            </div>
                         </div>
-                        <div className="font-bold text-emerald-400">
-                            {formatCr(purses[t])}
-                        </div>
-                        <div className="text-[10px] text-[var(--text-muted)]">
-                            {sold.filter((s) => s.team === t).length}/25
-                        </div>
-                    </div>
-                ))}
+                    );
+                })}
             </div>
 
             {/* Live Stage */}
@@ -365,6 +400,11 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             <div className="mt-1 text-xs text-[var(--text-muted)]">
                                 Base {formatCr(currentPlayer.base)}
                             </div>
+                            {aiNote && (
+                                <div className="mt-1 text-[11px] font-semibold text-amber-300/90">
+                                    🧠 {aiNote}
+                                </div>
+                            )}
                         </div>
 
                         <div className="text-right">
