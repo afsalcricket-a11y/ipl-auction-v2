@@ -7,31 +7,29 @@ import {
     type TeamCode,
 } from '../types/auction';
 
-// Franchise strategic preferences (realistic IPL auction tendencies)
-const FRANCHISE_PREFS: Record<
+const FRANCHISE_DNA: Record<
     TeamCode,
     { spinBias: number; paceBias: number; arBias: number; starAggression: number }
 > = {
-    CSK: { spinBias: 1.25, paceBias: 0.95, arBias: 1.2, starAggression: 1.05 },
-    MI: { spinBias: 0.95, paceBias: 1.25, arBias: 1.15, starAggression: 1.2 },
-    RCB: { spinBias: 0.95, paceBias: 1.15, arBias: 1.05, starAggression: 1.25 },
-    KKR: { spinBias: 1.2, paceBias: 1.0, arBias: 1.25, starAggression: 1.1 },
-    SRH: { spinBias: 0.95, paceBias: 1.2, arBias: 1.1, starAggression: 1.2 },
-    RR: { spinBias: 1.15, paceBias: 1.1, arBias: 1.0, starAggression: 1.05 },
-    DC: { spinBias: 1.1, paceBias: 1.1, arBias: 1.1, starAggression: 1.1 },
-    PBKS: { spinBias: 0.95, paceBias: 1.15, arBias: 1.15, starAggression: 1.22 },
-    GT: { spinBias: 1.15, paceBias: 1.15, arBias: 1.1, starAggression: 1.05 },
-    LSG: { spinBias: 1.05, paceBias: 1.15, arBias: 1.15, starAggression: 1.1 },
+    CSK: { spinBias: 1.32, paceBias: 1.05, arBias: 1.28, starAggression: 1.18 },
+    MI: { spinBias: 1.02, paceBias: 1.32, arBias: 1.24, starAggression: 1.32 },
+    RCB: { spinBias: 1.05, paceBias: 1.24, arBias: 1.16, starAggression: 1.36 },
+    KKR: { spinBias: 1.28, paceBias: 1.08, arBias: 1.34, starAggression: 1.28 },
+    SRH: { spinBias: 1.02, paceBias: 1.3, arBias: 1.2, starAggression: 1.34 },
+    RR: { spinBias: 1.24, paceBias: 1.18, arBias: 1.1, starAggression: 1.18 },
+    DC: { spinBias: 1.18, paceBias: 1.18, arBias: 1.18, starAggression: 1.24 },
+    PBKS: { spinBias: 1.05, paceBias: 1.25, arBias: 1.24, starAggression: 1.36 },
+    GT: { spinBias: 1.24, paceBias: 1.24, arBias: 1.2, starAggression: 1.2 },
+    LSG: { spinBias: 1.12, paceBias: 1.24, arBias: 1.24, starAggression: 1.28 },
 };
 
-// Ideal 23-player IPL squad blueprint
-const TARGET_BLUEPRINT = {
-    bat: 6, // Top & middle-order batters
-    wk: 3,  // 2 main WKs + 1 backup
-    ar: 5,  // Pace + spin all-rounders
-    pace: 6, // New-ball & death pacers
-    spin: 3, // Wrist + finger spinners
-    minTotal: 19,
+const SQUAD_TARGET = {
+    bat: 6,
+    wk: 3,
+    ar: 5,
+    pace: 6,
+    spin: 3,
+    minTotal: 18,
     maxTotal: 25,
     maxOs: 8,
 };
@@ -46,13 +44,9 @@ export interface SquadAudit {
     pace: number;
     spin: number;
     avgRating: number;
-    topOrderCore: number;
-    bowlingCore: number;
 }
 
-export function auditSquad(
-    rosterPlayers: Player[]
-): SquadAudit {
+export function auditSquad(rosterPlayers: Player[]): SquadAudit {
     let os = 0;
     let bat = 0;
     let wk = 0;
@@ -60,35 +54,19 @@ export function auditSquad(
     let pace = 0;
     let spin = 0;
     let ratingSum = 0;
-    let topOrderCore = 0;
-    let bowlingCore = 0;
 
     for (const p of rosterPlayers) {
-        const isOs = Boolean(p.is_overseas) || p.country.toLowerCase() !== 'india';
+        const isOs = Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india';
         if (isOs) os++;
-        const r = Number(p.rating ?? 78);
-        ratingSum += r;
+        const parsedRating = Number(p.rating ?? 80);
+        ratingSum += Number.isFinite(parsedRating) ? parsedRating : 80;
 
         const role = (p.role || '').toLowerCase();
-        if (role.includes('wk')) {
-            wk++;
-            if (r >= 84) topOrderCore++;
-        } else if (role.includes('all')) {
-            ar++;
-            if (r >= 84) {
-                topOrderCore++;
-                bowlingCore++;
-            }
-        } else if (role.includes('spin')) {
-            spin++;
-            if (r >= 84) bowlingCore++;
-        } else if (role.includes('bowler') || role.includes('pace')) {
-            pace++;
-            if (r >= 84) bowlingCore++;
-        } else {
-            bat++;
-            if (r >= 84) topOrderCore++;
-        }
+        if (role.includes('wk')) wk++;
+        else if (role.includes('all')) ar++;
+        else if (role.includes('spin')) spin++;
+        else if (role.includes('bowler') || role.includes('pace')) pace++;
+        else bat++;
     }
 
     const total = rosterPlayers.length;
@@ -102,9 +80,19 @@ export function auditSquad(
         pace,
         spin,
         avgRating: total > 0 ? ratingSum / total : 0,
-        topOrderCore,
-        bowlingCore,
     };
+}
+
+// Deterministic per-(team, player) affinity so AI bids continuously up to its real IPL valuation
+function stableAffinity(team: TeamCode, playerId: number | string): number {
+    const key = `${team}:${String(playerId)}`;
+    let hash = 2166136261;
+    for (let i = 0; i < key.length; i++) {
+        hash ^= key.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    const norm = ((hash >>> 0) % 1000) / 1000;
+    return 0.92 + norm * 0.28; // 0.92x .. 1.20x consistent across every bid round
 }
 
 export function evaluateFranchiseBid(params: {
@@ -126,110 +114,116 @@ export function evaluateFranchiseBid(params: {
         remainingPlayersCount,
     } = params;
 
-    const base = Number(player.base ?? player.base_price ?? 0.5);
+    const rawBase = Number(String(player.base ?? player.base_price ?? '0.5').replace(/[^\d.]/g, ''));
+    const base = Number.isFinite(rawBase) && rawBase > 0 ? rawBase : 0.5;
+    const safeCurrentBid = Number.isFinite(Number(currentBid)) ? Number(currentBid) : base;
     const nextBid = currentBidder
-        ? Number((currentBid + nextBidIncrement(currentBid)).toFixed(2))
+        ? Number((safeCurrentBid + nextBidIncrement(safeCurrentBid)).toFixed(2))
         : base;
 
     if (currentBidder === team) {
-        return { shouldBid: false, maxValuation: 0, nextBid, reason: 'Already leading' };
+        return { shouldBid: false, maxValuation: 0, nextBid, reason: 'Leading' };
     }
 
     const audit = auditSquad(rosterPlayers);
-    const isOs = Boolean(player.is_overseas) || player.country.toLowerCase() !== 'india';
+    const isOs = Boolean(player.is_overseas) || (player.country || '').toLowerCase() !== 'india';
 
-    // 1. Hard IPL squad limits
-    if (audit.total >= TARGET_BLUEPRINT.maxTotal) {
+    if (audit.total >= SQUAD_TARGET.maxTotal) {
         return { shouldBid: false, maxValuation: 0, nextBid, reason: 'Squad full (25)' };
     }
-    if (isOs && audit.os >= TARGET_BLUEPRINT.maxOs) {
+    if (isOs && audit.os >= SQUAD_TARGET.maxOs) {
         return { shouldBid: false, maxValuation: 0, nextBid, reason: 'Overseas quota full (8)' };
     }
 
-    // 2. Purse reserve discipline: keep at least 0.35 Cr per remaining slot to reach 19 players
-    const slotsToMin = Math.max(0, TARGET_BLUEPRINT.minTotal - audit.total - 1);
-    const reserveNeeded = slotsToMin * 0.35;
-    const spendablePurse = Number((purse - reserveNeeded).toFixed(2));
+    // Reserve 0.30 Cr per remaining slot needed to reach the 18-player minimum
+    const slotsToMin = Math.max(0, SQUAD_TARGET.minTotal - audit.total - 1);
+    const spendablePurse = Number((Number(purse) - slotsToMin * 0.3).toFixed(2));
     if (spendablePurse < nextBid) {
-        return { shouldBid: false, maxValuation: spendablePurse, nextBid, reason: 'Preserving purse for squad depth' };
+        return { shouldBid: false, maxValuation: spendablePurse, nextBid, reason: 'Purse reserve' };
     }
 
-    // 3. Self-analysis of role scarcity & combination gaps
+    // Role combination & Playing XI gap analysis
     const role = (player.role || '').toLowerCase();
-    const prefs = FRANCHISE_PREFS[team];
-    let roleGapFactor = 1.0;
-    let roleTag = 'BAT';
+    const dna = FRANCHISE_DNA[team];
+    let roleNeed = 1.0;
+    let roleLabel = 'BAT';
 
     if (role.includes('wk')) {
-        roleTag = 'WK';
-        if (audit.wk === 0) roleGapFactor = 1.55; // Urgent primary keeper
-        else if (audit.wk === 1) roleGapFactor = 1.25; // Backup keeper
-        else if (audit.wk >= TARGET_BLUEPRINT.wk) roleGapFactor = 0.42;
+        roleLabel = 'WK';
+        if (audit.wk === 0) roleNeed = 1.65;
+        else if (audit.wk === 1) roleNeed = 1.32;
+        else if (audit.wk >= SQUAD_TARGET.wk) roleNeed = 0.48;
     } else if (role.includes('all')) {
-        roleTag = 'AR';
-        if (audit.ar < 2) roleGapFactor = 1.42 * prefs.arBias;
-        else if (audit.ar < 4) roleGapFactor = 1.15 * prefs.arBias;
-        else if (audit.ar >= TARGET_BLUEPRINT.ar) roleGapFactor = 0.48;
+        roleLabel = 'AR';
+        if (audit.ar < 2) roleNeed = 1.55 * dna.arBias;
+        else if (audit.ar < 4) roleNeed = 1.24 * dna.arBias;
+        else if (audit.ar >= SQUAD_TARGET.ar) roleNeed = 0.52;
     } else if (role.includes('spin')) {
-        roleTag = 'SPIN';
-        if (audit.spin === 0) roleGapFactor = 1.48 * prefs.spinBias;
-        else if (audit.spin < 2) roleGapFactor = 1.22 * prefs.spinBias;
-        else if (audit.spin >= TARGET_BLUEPRINT.spin) roleGapFactor = 0.45;
+        roleLabel = 'SPIN';
+        if (audit.spin === 0) roleNeed = 1.55 * dna.spinBias;
+        else if (audit.spin < 2) roleNeed = 1.26 * dna.spinBias;
+        else if (audit.spin >= SQUAD_TARGET.spin) roleNeed = 0.48;
     } else if (role.includes('bowler') || role.includes('pace')) {
-        roleTag = 'PACE';
-        if (audit.pace < 2) roleGapFactor = 1.5 * prefs.paceBias;
-        else if (audit.pace < 4) roleGapFactor = 1.25 * prefs.paceBias;
-        else if (audit.pace >= TARGET_BLUEPRINT.pace) roleGapFactor = 0.48;
+        roleLabel = 'PACE';
+        if (audit.pace < 2) roleNeed = 1.6 * dna.paceBias;
+        else if (audit.pace < 4) roleNeed = 1.3 * dna.paceBias;
+        else if (audit.pace >= SQUAD_TARGET.pace) roleNeed = 0.52;
     } else {
-        roleTag = 'BAT';
-        if (audit.bat < 3) roleGapFactor = 1.38;
-        else if (audit.bat < 5) roleGapFactor = 1.12;
-        else if (audit.bat >= TARGET_BLUEPRINT.bat) roleGapFactor = 0.46;
+        roleLabel = 'BAT';
+        if (audit.bat < 3) roleNeed = 1.5;
+        else if (audit.bat < 5) roleNeed = 1.22;
+        else if (audit.bat >= SQUAD_TARGET.bat) roleNeed = 0.48;
     }
 
-    // 4. Overseas slot pacing (don't burn all 8 OS slots on average players early)
-    const rating = Number(player.rating ?? 78);
-    let osPacingFactor = 1.0;
+    // Overseas vs Indian core balance
+    const rawRating = Number(player.rating ?? 82);
+    const rating = Number.isFinite(rawRating) ? rawRating : 82;
+    let balanceMult = 1.0;
     if (isOs) {
-        if (audit.os >= 6 && rating < 86) osPacingFactor = 0.55;
-        else if (audit.os >= 4 && rating < 82) osPacingFactor = 0.72;
-    } else if (audit.indian < 11 && audit.total >= 12) {
-        // Need Indian core to satisfy 7-Indian Playing XI rule
-        osPacingFactor = 1.22;
+        if (audit.os >= 6 && rating < 86) balanceMult = 0.58;
+        else if (audit.os >= 4 && rating < 81) balanceMult = 0.78;
+    } else if (audit.indian < 11 && audit.total >= 10) {
+        balanceMult = 1.3;
     }
 
-    // 5. Player intrinsic tier value + purse-to-pool inflation awareness
-    const setOrd = Number(player.set_order ?? player.set_no ?? 6);
-    let intrinsicCr = base * 2.4;
-    if (rating >= 93 || setOrd === 1) intrinsicCr = 16.5 + (rating - 91) * 1.6;
-    else if (rating >= 88 || setOrd <= 2) intrinsicCr = 11.0 + (rating - 87) * 1.25;
-    else if (rating >= 83 || setOrd <= 4) intrinsicCr = 5.5 + (rating - 82) * 0.9;
-    else if (rating >= 78 || setOrd <= 7) intrinsicCr = 2.2 + (rating - 77) * 0.45;
-    else intrinsicCr = Math.max(base, 0.4 + (rating - 70) * 0.15);
+    // Current IPL Mega-Auction Market Ceilings (₹21.5–27.5 Cr marquee, ₹14.5–20 Cr starters)
+    const setOrd = Number(player.set_order ?? player.set_no ?? 5);
+    let iplMarketValue = base * 3.8;
+    if (rating >= 92 || setOrd === 1) {
+        iplMarketValue = 21.5 + Math.max(0, rating - 90) * 1.6;
+    } else if (rating >= 87 || setOrd <= 2) {
+        iplMarketValue = 14.5 + Math.max(0, rating - 86) * 1.4;
+    } else if (rating >= 82 || setOrd <= 4) {
+        iplMarketValue = 8.5 + Math.max(0, rating - 81) * 1.1;
+    } else if (rating >= 77 || setOrd <= 8) {
+        iplMarketValue = 3.5 + Math.max(0, rating - 76) * 0.75;
+    } else {
+        iplMarketValue = Math.max(base * 2.2, 1.0 + Math.max(0, rating - 68) * 0.25);
+    }
 
-    // Late-auction surplus purse boost if pool is shrinking and team still has big purse
+    const prevTeam = (player.prev_team || player.team26 || '').toUpperCase();
+    const loyaltyBoost = prevTeam === team ? 1.15 : 1.0;
+
     const latePoolBoost =
-        remainingPlayersCount < 45 && purse > 35 && audit.total < 20 ? 1.28 : 1.0;
+        remainingPlayersCount < 60 && purse > 30 && audit.total < 20 ? 1.35 : 1.0;
 
-    // Slight natural randomness per bid cycle so bidding wars feel organic
-    const organicNoise = 0.92 + Math.random() * 0.18;
+    const affinity = stableAffinity(team, player.id);
 
-    const rawValuation =
-        intrinsicCr *
-        roleGapFactor *
-        osPacingFactor *
-        prefs.starAggression *
+    const rawMax =
+        iplMarketValue *
+        roleNeed *
+        balanceMult *
+        dna.starAggression *
+        loyaltyBoost *
         latePoolBoost *
-        organicNoise;
+        affinity;
 
-    const maxValuation = Math.min(spendablePurse, Number(rawValuation.toFixed(2)));
-    const shouldBid = maxValuation >= nextBid;
-
+    const maxValuation = Math.min(spendablePurse, Number(rawMax.toFixed(2)));
     return {
-        shouldBid,
+        shouldBid: maxValuation >= nextBid,
         maxValuation,
         nextBid,
-        reason: `${team} needs ${roleTag} (gap x${roleGapFactor.toFixed(2)}, cap ₹${maxValuation}Cr)`,
+        reason: `${team} targets ${roleLabel} (IPL val ₹${maxValuation.toFixed(2)}Cr)`,
     };
 }
 
@@ -242,7 +236,7 @@ export function pickBestAiDecision(params: {
     retention: RetentionRow[];
     currentBid: number;
     currentBidder: TeamCode | null;
-}): { team: TeamCode; nextBid: number } | null {
+}): { team: TeamCode; nextBid: number; reason: string } | null {
     const {
         aiTeams,
         player,
@@ -255,7 +249,10 @@ export function pickBestAiDecision(params: {
     } = params;
 
     const remainingPlayersCount = roomPlayers.filter(
-        (rp) => rp.status === 'pending' || rp.status === 'upcoming'
+        (rp) =>
+            !rp.is_retained &&
+            rp.status !== 'retained' &&
+            (rp.status === 'pending' || rp.status === 'upcoming')
     ).length;
 
     const candidates = aiTeams
@@ -294,8 +291,10 @@ export function pickBestAiDecision(params: {
 
     if (!candidates.length) return null;
 
-    // Pick between top 2 most interested franchises for realistic 2-team bidding wars
-    const pool = candidates.slice(0, 2);
-    const chosen = pool[Math.floor(Math.random() * pool.length)];
-    return { team: chosen.team, nextBid: chosen.nextBid };
+    // Top 2 highest-valuing teams bid continuously back-and-forth up to their IPL ceiling
+    const duelists = candidates.slice(0, 2);
+    const chosen =
+        duelists.length === 2 && Math.random() < 0.45 ? duelists[1] : duelists[0];
+
+    return { team: chosen.team, nextBid: chosen.nextBid, reason: chosen.reason };
 }

@@ -18,6 +18,25 @@ interface OfflineSold {
     price: number;
 }
 
+const OFFLINE_FALLBACK_POOL: Player[] = [
+    { id: 1, name: 'Virat Kohli', role: 'Batter', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 96 },
+    { id: 2, name: 'Jasprit Bumrah', role: 'Bowler (pace)', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 97 },
+    { id: 3, name: 'Heinrich Klaasen', role: 'WK-Batter', country: 'South Africa', is_overseas: true, base: 2, set_order: 1, set_name: 'Marquee', rating: 93 },
+    { id: 4, name: 'Rashid Khan', role: 'Bowler (spin)', country: 'Afghanistan', is_overseas: true, base: 2, set_order: 1, set_name: 'Marquee', rating: 95 },
+    { id: 5, name: 'Hardik Pandya', role: 'All-rounder', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 92 },
+    { id: 6, name: 'Suryakumar Yadav', role: 'Batter', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 94 },
+    { id: 7, name: 'Rishabh Pant', role: 'WK-Batter', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 92 },
+    { id: 8, name: 'Pat Cummins', role: 'Bowler (pace)', country: 'Australia', is_overseas: true, base: 2, set_order: 1, set_name: 'Marquee', rating: 92 },
+    { id: 9, name: 'Ravindra Jadeja', role: 'All-rounder', country: 'India', base: 2, set_order: 2, set_name: 'Set 2', rating: 91 },
+    { id: 10, name: 'Yashasvi Jaiswal', role: 'Batter', country: 'India', base: 2, set_order: 2, set_name: 'Set 2', rating: 91 },
+    { id: 11, name: 'Nicholas Pooran', role: 'WK-Batter', country: 'West Indies', is_overseas: true, base: 2, set_order: 2, set_name: 'Set 2', rating: 91 },
+    { id: 12, name: 'Arshdeep Singh', role: 'Bowler (pace)', country: 'India', base: 2, set_order: 2, set_name: 'Set 2', rating: 90 },
+    { id: 13, name: 'Kuldeep Yadav', role: 'Bowler (spin)', country: 'India', base: 2, set_order: 2, set_name: 'Set 2', rating: 90 },
+    { id: 14, name: 'Sunil Narine', role: 'All-rounder', country: 'West Indies', is_overseas: true, base: 2, set_order: 2, set_name: 'Set 2', rating: 92 },
+    { id: 15, name: 'KL Rahul', role: 'WK-Batter', country: 'India', base: 2, set_order: 2, set_name: 'Set 2', rating: 90 },
+    { id: 16, name: 'Trent Boult', role: 'Bowler (pace)', country: 'New Zealand', is_overseas: true, base: 2, set_order: 2, set_name: 'Set 2', rating: 90 },
+];
+
 export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const playersMap = useAuctionStore((s) => s.playersMap);
 
@@ -54,21 +73,21 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             teamCount === 10 ? [...TEAMS] : [myTeam, others[0], others[1]];
         setActiveTeams(chosenTeams);
 
-        const allLoaded = Object.values(playersMap).sort(
-            (a, b) =>
-                (a.set_order || 99) - (b.set_order || 99) ||
-                String(a.id).localeCompare(String(b.id), undefined, { numeric: true })
-        );
+        const seenIds = new Set<string>();
+        const allLoaded = Object.values(playersMap)
+            .filter((p) => {
+                const key = String(p.id);
+                if (!key || seenIds.has(key)) return false;
+                seenIds.add(key);
+                return true;
+            })
+            .sort(
+                (a, b) =>
+                    (a.set_order || 99) - (b.set_order || 99) ||
+                    String(a.id).localeCompare(String(b.id), undefined, { numeric: true })
+            );
 
-        const fallbackPool: Player[] = allLoaded.length
-            ? allLoaded
-            : [
-                { id: 1, name: 'Virat Kohli', role: 'Batter', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 96 },
-                { id: 2, name: 'Jasprit Bumrah', role: 'Bowler (pace)', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 97 },
-                { id: 3, name: 'Heinrich Klaasen', role: 'WK-Batter', country: 'South Africa', base: 2, set_order: 1, set_name: 'Marquee', rating: 93 },
-                { id: 4, name: 'Rashid Khan', role: 'Bowler (spin)', country: 'Afghanistan', base: 2, set_order: 1, set_name: 'Marquee', rating: 95 },
-                { id: 5, name: 'Hardik Pandya', role: 'All-rounder', country: 'India', base: 2, set_order: 1, set_name: 'Marquee', rating: 92 },
-            ];
+        const fallbackPool: Player[] = allLoaded.length ? allLoaded : OFFLINE_FALLBACK_POOL;
 
         setPool(fallbackPool);
         setIndex(0);
@@ -121,17 +140,16 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         setBanner(`❌ UNSOLD: ${currentPlayer.name}`);
                     }
                     setTimeout(() => {
+                        const nxtIdx = index + 1;
+                        const nxtPlayer = pool[nxtIdx];
                         setBanner(null);
                         setAiNote(null);
-                        setIndex((i) => {
-                            const nxtIdx = i + 1;
-                            if (pool[nxtIdx]) {
-                                setCurBid(Number(pool[nxtIdx].base ?? pool[nxtIdx].base_price ?? 0.5));
-                                setBidder(null);
-                                setTimeLeft(5.0);
-                            }
-                            return nxtIdx;
-                        });
+                        setIndex(nxtIdx);
+                        if (nxtPlayer) {
+                            setCurBid(Number(nxtPlayer.base ?? nxtPlayer.base_price ?? 0.5));
+                            setBidder(null);
+                            setTimeLeft(5.0);
+                        }
                     }, 1150);
                 }
                 return next;
@@ -139,14 +157,13 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         }, 100);
 
         return () => clearInterval(timer);
-    }, [started, currentPlayer, banner, bidder, curBid, pool]);
+    }, [started, currentPlayer, banner, bidder, curBid, pool, index]);
 
-    // Self-analyzing Franchise AI bidding engine
+    // Instant Self-Analyzing Franchise AI Bidding Engine
     useEffect(() => {
         if (!started || !currentPlayer || banner) return;
-        if (bidder !== myTeam && bidder !== null && Math.random() < 0.2) return;
 
-        const delay = 220 + Math.random() * 320;
+        const delay = bidder === null ? 150 + Math.random() * 100 : 220 + Math.random() * 140;
         const t = setTimeout(() => {
             const bots = activeTeams.filter((b) => b !== myTeam && b !== bidder);
             if (!bots.length) return;
@@ -250,8 +267,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         type="button"
                         onClick={() => setTeamCount(10)}
                         className={`rounded-xl border-2 p-2.5 text-left font-bold ${teamCount === 10
-                                ? 'border-amber-400 bg-amber-400/15'
-                                : 'app-soft'
+                            ? 'border-amber-400 bg-amber-400/15'
+                            : 'app-soft'
                             }`}
                     >
                         <div>🏟️ 10 Teams (Full IPL)</div>
@@ -263,8 +280,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         type="button"
                         onClick={() => setTeamCount(3)}
                         className={`rounded-xl border-2 p-2.5 text-left font-bold ${teamCount === 3
-                                ? 'border-amber-400 bg-amber-400/15'
-                                : 'app-soft'
+                            ? 'border-amber-400 bg-amber-400/15'
+                            : 'app-soft'
                             }`}
                     >
                         <div>⚡ 3 Teams (Fast Duel)</div>
@@ -297,7 +314,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     onClick={startOfflineAuction}
                     className="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 py-3.5 text-sm font-extrabold text-slate-950"
                 >
-                    ▶ Start Offline vs AI ({Object.keys(playersMap).length || 25} Players)
+                    ▶ Start Offline vs AI ({Object.keys(playersMap).length || OFFLINE_FALLBACK_POOL.length} Players)
                 </button>
             </div>
         );

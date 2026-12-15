@@ -10,6 +10,7 @@ import {
     Sparkles,
     UserPlus,
     Users,
+    X,
 } from 'lucide-react';
 import { audio } from '../lib/audio';
 import { getActivePlan, getCapHit, useAuctionStore } from '../store/useAuctionStore';
@@ -30,6 +31,8 @@ export interface HomeScreenProps {
 // ==================== 1. HOME SCREEN ====================
 export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
     const store = useAuctionStore() as any;
+    const savedRoomCode = useAuctionStore((s) => s.savedRoomCode);
+    const dismissSavedRoom = useAuctionStore((s) => s.dismissSavedRoom);
 
     const [localName, setLocalName] = useState<string>(
         () =>
@@ -86,20 +89,20 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
         }
     };
 
-    const handleJoin = async () => {
+    const handleJoin = async (explicitCode?: string) => {
         const cleanName = localName.trim();
-        const cleanCode = joinCode.trim().toUpperCase();
-        if (!cleanName || cleanCode.length < 4) return;
+        const cleanCode = (explicitCode || joinCode).trim().toUpperCase();
+        if (!cleanName) {
+            setLocalError('Please enter your manager name first');
+            return;
+        }
+        if (cleanCode.length < 4) return;
         setLocalError(null);
         setBusy(true);
         try {
             audio.click();
             syncFormToStore(cleanName, cleanCode);
-            if (typeof store.joinRoom === 'function' && store.joinRoom.length > 0) {
-                await store.joinRoom(cleanCode);
-            } else {
-                await store.joinRoom();
-            }
+            await store.joinRoom(cleanCode);
         } catch (err: any) {
             setLocalError(err?.message || 'Failed to join room');
         } finally {
@@ -250,6 +253,41 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                 </button>
             </div>
 
+            {/* Previous Match Banner (Shown Below Home Card — User Clicks Rejoin to Enter) */}
+            {savedRoomCode && (
+                <div className="app-card flex items-center justify-between gap-2 rounded-2xl border border-amber-400/40 bg-amber-950/25 p-3.5">
+                    <div>
+                        <div className="text-xs font-extrabold text-amber-300">
+                            Previous Match Available
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                            Room Code:{' '}
+                            <span className="font-mono font-black text-white">
+                                {savedRoomCode}
+                            </span>
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                        <button
+                            type="button"
+                            disabled={isLoading}
+                            onClick={() => handleJoin(savedRoomCode)}
+                            className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-black text-slate-950 transition active:scale-95 disabled:opacity-40"
+                        >
+                            Rejoin Room
+                        </button>
+                        <button
+                            type="button"
+                            onClick={dismissSavedRoom}
+                            className="rounded-xl border border-white/15 bg-black/40 p-2 text-slate-300 hover:text-white"
+                            title="Dismiss"
+                        >
+                            <X className="h-3.5 w-3.5" />
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* Join Existing Room (Lobby or Mid-Auction) */}
             <div className="app-card space-y-2.5 rounded-2xl border border-white/15 p-4">
                 <div className="flex items-center gap-2 text-sm font-extrabold text-white">
@@ -268,7 +306,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                     <button
                         type="button"
                         disabled={!localName.trim() || joinCode.trim().length < 4 || isLoading}
-                        onClick={handleJoin}
+                        onClick={() => handleJoin()}
                         className="shrink-0 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-black text-slate-950 transition active:scale-95 disabled:opacity-40"
                     >
                         Join
@@ -398,7 +436,7 @@ export function LobbyScreen() {
                             type="button"
                             onClick={() => {
                                 audio.click();
-                                leaveRoom();
+                                void leaveRoom();
                             }}
                             className="rounded-xl border border-red-500/40 bg-red-950/40 p-2 text-red-300 hover:bg-red-900/50"
                             title="Leave Room"
@@ -567,7 +605,7 @@ export function RetentionScreen({
     const uid = useAuctionStore((s) => s.uid);
     const roomPlayers = useAuctionStore((s) => s.roomPlayers);
     const roomTeams = useAuctionStore((s) => s.roomTeams);
-    const retention = useAuctionStore((s) => s.retention);
+    const retainedOrder = useAuctionStore((s) => s.retainedOrder ?? {});
     const playersMap = useAuctionStore((s) => s.playersMap);
     const selectedRetPlan = useAuctionStore((s) => s.selectedRetPlan);
     const getMyTeam = useAuctionStore((s) => s.getMyTeam);
@@ -575,6 +613,7 @@ export function RetentionScreen({
 
     const [query, setQuery] = useState('');
     const [busyPid, setBusyPid] = useState<string | null>(null);
+    const [starting, setStarting] = useState(false);
 
     if (!room) return null;
 
@@ -585,20 +624,18 @@ export function RetentionScreen({
             : [];
 
     const myTeam = getMyTeam();
-    const isHost = room.admin === uid;
+    const isHost = !room.admin || room.admin === uid;
     const myRoomTeam = roomTeams.find((rt) => rt.team === myTeam);
     const plan = getActivePlan(room, selectedRetPlan);
+    const orderedPids = myTeam ? retainedOrder[`${room.code}:${myTeam}`] ?? [] : [];
 
-    // Combine retained entries from both room_players and room_retention so nothing is ever missed
-    const retainedIdSet = new Set<string>();
-    const retainedEntries: { pid: string; name: string; cost: number }[] = [];
-
+    // Build deduplicated retained entries preserving exact click order (Slot 1..6)
+    const retainedByPid = new Map<string, { pid: string; name: string; cost: number }>();
     for (const rp of roomPlayers) {
         if (rp.team === myTeam && (rp.is_retained || rp.status === 'retained')) {
             const key = String(rp.pid ?? rp.player_id);
-            if (key && !retainedIdSet.has(key)) {
-                retainedIdSet.add(key);
-                retainedEntries.push({
+            if (key && !retainedByPid.has(key)) {
+                retainedByPid.set(key, {
                     pid: key,
                     name: playersMap[key]?.name || `Player #${key}`,
                     cost: Number(rp.price ?? rp.sold_price ?? 0),
@@ -606,34 +643,35 @@ export function RetentionScreen({
             }
         }
     }
-    for (const ret of retention) {
-        if (ret.team === myTeam) {
-            const key = String(ret.pid);
-            if (key && !retainedIdSet.has(key)) {
-                retainedIdSet.add(key);
-                retainedEntries.push({
-                    pid: key,
-                    name: playersMap[key]?.name || `Player #${key}`,
-                    cost: Number((ret as any).cost ?? (ret as any).price ?? 0),
-                });
-            }
-        }
+
+    const retainedIdSet = new Set<string>(retainedByPid.keys());
+    const retainedEntries: { pid: string; name: string; cost: number }[] = [];
+    for (const pid of orderedPids) {
+        const item = retainedByPid.get(pid);
+        if (item) retainedEntries.push(item);
+    }
+    for (const [pid, item] of retainedByPid.entries()) {
+        if (!orderedPids.includes(pid)) retainedEntries.push(item);
     }
 
-    // 0 retained = 6 RTM cards; 3 retained = 3 RTM cards; 6 retained = 0 RTM cards
     const rtmRemaining = Math.max(0, 6 - retainedEntries.length);
-    const nextSlabCost = getCapHit(
-        plan,
-        retainedEntries.length,
-        null
-    );
+    const nextSlabCost = getCapHit(plan, retainedEntries.length, null);
 
+    // Deduplicate retention list by both player ID and normalized name so no player ever repeats
+    const seenPoolIds = new Set<string>();
+    const seenPoolNames = new Set<string>();
     const teamPool = playersList.filter((p: Player) => {
+        const key = String(p.id);
+        const normName = (p.name || '').trim().toLowerCase();
+        if (!key || !normName || seenPoolIds.has(key) || seenPoolNames.has(normName)) {
+            return false;
+        }
+        seenPoolIds.add(key);
+        seenPoolNames.add(normName);
+
         const prev = p.prev_team || p.team26 || p.cur_team;
         const matchesTeam = !prev || prev === myTeam;
-        const matchesSearch =
-            !query.trim() ||
-            p.name.toLowerCase().includes(query.trim().toLowerCase());
+        const matchesSearch = !query.trim() || normName.includes(query.trim().toLowerCase());
         return matchesTeam && matchesSearch;
     });
 
@@ -667,7 +705,7 @@ export function RetentionScreen({
                         )}
                         <button
                             type="button"
-                            onClick={() => leaveRoom()}
+                            onClick={() => void leaveRoom()}
                             className="rounded-xl border border-red-500/40 bg-red-950/40 p-2 text-red-300"
                             title="Leave Room"
                         >
@@ -676,31 +714,43 @@ export function RetentionScreen({
                     </div>
                 </div>
 
-                {/* Retained Players & RTM Summary Strip */}
+                {/* 6-Slot Sequential Retention & RTM Tracker (18, 14, 11, 18, 14, 8 Cr) */}
                 <div className="rounded-xl border border-sky-400/25 bg-sky-950/25 p-2.5 text-xs">
-                    <div className="mb-1.5 flex items-center justify-between font-bold text-sky-200">
-                        <span>Your Retained Squad ({retainedEntries.length}/6)</span>
+                    <div className="mb-2 flex items-center justify-between font-bold text-sky-200">
+                        <span>6 Retention Slots (18 · 14 · 11 · 18 · 14 · 8 Cr)</span>
                         <span className="text-amber-300">
-                            {rtmRemaining} RTM {rtmRemaining === 1 ? 'Card' : 'Cards'} Ready
+                            {rtmRemaining} RTM {rtmRemaining === 1 ? 'Card' : 'Cards'} Remaining
                         </span>
                     </div>
-                    {retainedEntries.length === 0 ? (
-                        <div className="text-[11px] text-[var(--text-muted)]">
-                            No players retained yet — all <b>6 RTM cards</b> and{' '}
-                            <b>₹120 Cr</b> purse are available for the live auction.
-                        </div>
-                    ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                            {retainedEntries.map((item) => (
-                                <span
-                                    key={item.pid}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-extrabold text-emerald-200"
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                        {[18, 14, 11, 18, 14, 8].map((slabPrice, idx) => {
+                            const filled = retainedEntries[idx];
+                            const isNextSlot = idx === retainedEntries.length;
+                            return (
+                                <div
+                                    key={idx}
+                                    className={`rounded-lg border px-2.5 py-1.5 ${filled
+                                            ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                                            : isNextSlot
+                                                ? 'border-amber-400/70 bg-amber-500/15 text-amber-200'
+                                                : 'border-white/10 bg-black/30 text-[var(--text-muted)]'
+                                        }`}
                                 >
-                                    ✓ {item.name} ({formatCr(item.cost)})
-                                </span>
-                            ))}
-                        </div>
-                    )}
+                                    <div className="flex items-center justify-between text-[10px] font-extrabold">
+                                        <span>
+                                            Slot {idx + 1} · ₹{filled ? filled.cost : slabPrice} Cr
+                                        </span>
+                                        <span>
+                                            {filled ? '✓ RETAINED' : isNextSlot ? 'NEXT' : 'RTM'}
+                                        </span>
+                                    </div>
+                                    <div className="mt-0.5 truncate text-[11px] font-bold">
+                                        {filled ? filled.name : 'Select player below'}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
                 </div>
 
                 <input
@@ -715,8 +765,9 @@ export function RetentionScreen({
                     {teamPool.slice(0, 60).map((p: Player) => {
                         const pidStr = String(p.id);
                         const isRetained = retainedIdSet.has(pidStr);
+                        const slotIdx = retainedEntries.findIndex((e) => e.pid === pidStr);
                         const slabCost = isRetained
-                            ? retainedEntries.find((e) => e.pid === pidStr)?.cost ?? 0
+                            ? retainedEntries[slotIdx]?.cost ?? 0
                             : getCapHit(plan, retainedEntries.length, p);
 
                         return (
@@ -739,14 +790,16 @@ export function RetentionScreen({
                                     <div className="text-[11px] text-[var(--text-muted)]">
                                         {p.role} • {p.country} •{' '}
                                         {isRetained
-                                            ? `Retained at ${formatCr(slabCost)}`
-                                            : `Retention Slab: ${formatCr(slabCost || nextSlabCost)}`}
+                                            ? `Slot ${slotIdx + 1} Retained (${formatCr(slabCost)})`
+                                            : `Slot ${retainedEntries.length + 1} Slab: ${formatCr(
+                                                slabCost || nextSlabCost
+                                            )}`}
                                     </div>
                                 </div>
-                                {myTeam && !myRoomTeam?.ret_done && (
+                                {myTeam && (
                                     <button
                                         type="button"
-                                        disabled={busyPid === pidStr}
+                                        disabled={busyPid !== null}
                                         onClick={async () => {
                                             setBusyPid(pidStr);
                                             try {
@@ -777,7 +830,7 @@ export function RetentionScreen({
                     {myTeam && !myRoomTeam?.ret_done && (
                         <button
                             type="button"
-                            onClick={() => store.lockRetention?.()}
+                            onClick={() => void store.lockRetention?.()}
                             className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/50 bg-sky-500/20 px-4 py-2 text-xs font-extrabold text-sky-200"
                         >
                             <Lock className="h-3.5 w-3.5" />
@@ -789,13 +842,20 @@ export function RetentionScreen({
                     {isHost && (
                         <button
                             type="button"
-                            onClick={() =>
-                                store.startAuctionPhase?.() ?? store.startAuction?.()
-                            }
-                            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-xs font-black text-slate-950"
+                            disabled={starting}
+                            onClick={async () => {
+                                setStarting(true);
+                                try {
+                                    audio.click();
+                                    await store.startAuction?.();
+                                } finally {
+                                    setStarting(false);
+                                }
+                            }}
+                            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-5 py-2.5 text-xs font-black text-slate-950 disabled:opacity-50"
                         >
                             <Play className="h-4 w-4 fill-current" />
-                            Start Live Auction
+                            {starting ? 'Starting...' : 'Start Live Auction'}
                         </button>
                     )}
                 </div>
