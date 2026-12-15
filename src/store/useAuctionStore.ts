@@ -1574,16 +1574,19 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     (rp) => String(rp.pid) === rPid || String(rp.player_id) === rPid
                 );
 
+                // Keep status as 'pending' so rp_status_valid check constraint passes; mark retained via is_retained: true
+                const payload = {
+                    team: myTeam,
+                    status: 'pending',
+                    is_retained: true,
+                    price: slabCost,
+                    sold_price: slabCost,
+                };
+
                 if (existingRow) {
                     const q = supabase
                         .from('room_players')
-                        .update({
-                            team: myTeam,
-                            status: 'retained',
-                            is_retained: true,
-                            price: slabCost,
-                            sold_price: slabCost,
-                        })
+                        .update(payload)
                         .eq('room_code', room.code);
 
                     const { error: updErr } = existingRow.id
@@ -1597,11 +1600,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                         room_code: room.code,
                         pid: (pl?.id ?? Number(rPid)) || rPid,
                         player_id: rPid,
-                        team: myTeam,
-                        status: 'retained',
-                        is_retained: true,
-                        price: slabCost,
-                        sold_price: slabCost,
+                        ...payload,
                     });
                     if (insErr) throw new Error(insErr.message);
                 }
@@ -2222,7 +2221,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
     autoPickXI: (team) => {
         const { roomPlayers, playersMap } = get();
         const squad = roomPlayers
-            .filter((rp) => rp.team === team && (rp.status === 'sold' || rp.status === 'retained'))
+            .filter((rp) => rp.team === team && (rp.status === 'sold' || rp.status === 'retained' || rp.is_retained))
             .map((rp) => playersMap[String(rp.pid)])
             .filter(Boolean)
             .sort((a, b) => Number(b.rating ?? 75) - Number(a.rating ?? 75));
