@@ -440,13 +440,23 @@ function normalizeRoom(raw: any): Room {
     };
 }
 
-function getUniquePendingPlayers(roomPlayers: RoomPlayer[]): RoomPlayer[] {
+function getUniquePendingPlayers(
+    roomPlayers: RoomPlayer[],
+    retention: RetentionRow[] = []
+): RoomPlayer[] {
     const blockedPids = new Set<string>();
+
+    for (const ret of retention) {
+        const key = String(ret.pid ?? '');
+        if (key) blockedPids.add(key);
+    }
+
     for (const rp of roomPlayers) {
-        const key = String(rp.pid ?? rp.player_id ?? '');
+        const key = String((rp.pid ?? rp.player_id) ?? '');
         if (!key) continue;
         if (
             rp.is_retained ||
+            Boolean(rp.team) ||
             rp.status === 'retained' ||
             rp.status === 'sold' ||
             rp.status === 'unsold' ||
@@ -459,7 +469,7 @@ function getUniquePendingPlayers(roomPlayers: RoomPlayer[]): RoomPlayer[] {
     const seenPending = new Set<string>();
     return [...roomPlayers]
         .filter((rp) => {
-            const key = String(rp.pid ?? rp.player_id ?? '');
+            const key = String((rp.pid ?? rp.player_id) ?? '');
             if (!key || blockedPids.has(key) || seenPending.has(key)) return false;
             if (rp.status !== 'upcoming' && rp.status !== 'pending') return false;
             seenPending.add(key);
@@ -1486,7 +1496,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
     toggleRetention: async (playerId) => {
         if (retentionBusy) return;
-        const { room, roomPlayers, playersMap, retainedOrder } = get();
+        const { room, roomPlayers, playersMap, retainedOrder, retention } = get();
         const myTeam = get().getMyTeam();
         if (!room || !myTeam) return;
 
@@ -1536,6 +1546,48 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
                 if (relErr) throw new Error(relErr.message);
             } else {
+                // Block retaining a player currently on the auction block
+                if (room.cur && String(room.cur) === pidStr) {
+                    get().pushToast('Cannot retain a player currently on the auction block', 'warn');
+                    return;
+                }
+
+                // Block retaining a player already sold, live, or retained by another franchise
+                const existingRp = roomPlayers.find(
+                    (rp) => String(rp.pid) === pidStr || String(rp.player_id) === pidStr
+                );
+                if (existingRp) {
+                    if (existingRp.status === 'sold') {
+                        get().pushToast(
+                            `${playersMap[pidStr]?.name || 'Player'} is already SOLD to ${existingRp.team} and cannot be retained`,
+                            'error'
+                        );
+                        return;
+                    }
+                    if (existingRp.status === 'live') {
+                        get().pushToast('Cannot retain a player currently live in auction', 'warn');
+                        return;
+                    }
+                    if (existingRp.team && existingRp.team !== myTeam) {
+                        get().pushToast(
+                            `${playersMap[pidStr]?.name || 'Player'} is already retained by ${existingRp.team}`,
+                            'error'
+                        );
+                        return;
+                    }
+                }
+
+                const otherRet = retention.find(
+                    (ret) => String(ret.pid) === pidStr && ret.team !== myTeam
+                );
+                if (otherRet) {
+                    get().pushToast(
+                        `${playersMap[pidStr]?.name || 'Player'} is already retained by ${otherRet.team}`,
+                        'error'
+                    );
+                    return;
+                }
+
                 if (prevOrdered.length >= 6) {
                     get().pushToast('Maximum 6 retentions allowed per franchise', 'warn');
                     return;
@@ -1639,7 +1691,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                         return {
                             ...rp,
                             team: myTeam,
-                            status: 'retained',
+                            status: 'pending',
                             is_retained: true,
                             price: slotCostMap[k],
                             sold_price: slotCostMap[k],
@@ -1680,7 +1732,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
     },
 
     startAuction: async () => {
-        const { room, uid, roomPlayers, playersMap } = get();
+        const { room, uid, roomPlayers, playersMap, retention } = get();
         if (!room) return;
         if (room.admin && room.admin !== uid) {
             get().pushToast('Only the room host can start the auction', 'warn');
@@ -1690,7 +1742,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         set({ loading: true, error: null });
         try {
             const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
-            const upcoming = getUniquePendingPlayers(roomPlayers);
+            const upcoming = getUniquePendingPlayers(roomPlayers, retention);
 
             const firstRp = upcoming[0] ?? null;
             const firstPl = firstRp ? playersMap[String(firstRp.pid)] : undefined;
@@ -1739,6 +1791,11 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             }
 
             await get().refreshRoom(room.code);
+        } catch (err: any) {
+            const msg = err?.message || 'Failed to start auction';
+            set({ error: msg });
+            get().pushToast(msg, 'error');
+            throw err;
         } finally {
             set({ loading: false });
         }
@@ -1945,12 +2002,12 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
     },
 
     nextPlayer: async () => {
-        const { room, uid, roomPlayers, playersMap } = get();
+        const { room, uid, roomPlayers, playersMap, retention } = get();
         if (!room || room.admin !== uid || advancingLot || !activeRoomGuard) return;
 
         advancingLot = true;
         try {
-            const upcoming = getUniquePendingPlayers(roomPlayers);
+            const upcoming = getUniquePendingPlayers(roomPlayers, retention);
 
             const nextRp = upcoming[0] ?? null;
             if (!nextRp) {

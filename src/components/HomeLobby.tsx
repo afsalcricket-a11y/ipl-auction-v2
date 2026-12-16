@@ -614,6 +614,7 @@ export function RetentionScreen({
     const [query, setQuery] = useState('');
     const [busyPid, setBusyPid] = useState<string | null>(null);
     const [starting, setStarting] = useState(false);
+    const [localError, setLocalError] = useState<string | null>(null);
 
     if (!room) return null;
 
@@ -714,6 +715,12 @@ export function RetentionScreen({
                     </div>
                 </div>
 
+                {localError && (
+                    <div className="rounded-xl border border-red-500/50 bg-red-950/60 px-3 py-2 text-xs font-semibold text-red-200">
+                        {localError}
+                    </div>
+                )}
+
                 {/* 6-Slot Sequential Retention & RTM Tracker (18, 14, 11, 18, 14, 8 Cr) */}
                 <div className="rounded-xl border border-sky-400/25 bg-sky-950/25 p-2.5 text-xs">
                     <div className="mb-2 flex items-center justify-between font-bold text-sky-200">
@@ -770,6 +777,15 @@ export function RetentionScreen({
                             ? retainedEntries[slotIdx]?.cost ?? 0
                             : getCapHit(plan, retainedEntries.length, p);
 
+                        const rpRow = roomPlayers.find(
+                            (rp) => String(rp.pid) === pidStr || String(rp.player_id) === pidStr
+                        );
+                        const isSold = rpRow?.status === 'sold';
+                        const isLiveNow =
+                            rpRow?.status === 'live' || String(room.cur ?? '') === pidStr;
+                        const ownedByOther = Boolean(rpRow?.team && rpRow.team !== myTeam);
+                        const cannotRetain = !isRetained && (isSold || isLiveNow || ownedByOther);
+
                         return (
                             <div
                                 key={pidStr}
@@ -799,7 +815,7 @@ export function RetentionScreen({
                                 {myTeam && (
                                     <button
                                         type="button"
-                                        disabled={busyPid !== null}
+                                        disabled={busyPid !== null || cannotRetain}
                                         onClick={async () => {
                                             setBusyPid(pidStr);
                                             try {
@@ -809,16 +825,24 @@ export function RetentionScreen({
                                                 setBusyPid(null);
                                             }
                                         }}
-                                        className={`rounded-lg px-3 py-1.5 font-extrabold transition disabled:opacity-50 ${isRetained
+                                        className={`rounded-lg px-3 py-1.5 font-extrabold transition disabled:opacity-45 ${isRetained
                                                 ? 'bg-emerald-500 text-slate-950'
-                                                : 'border border-sky-400/50 text-sky-300 hover:bg-sky-500/20'
+                                                : cannotRetain
+                                                    ? 'border border-white/10 bg-black/40 text-slate-400'
+                                                    : 'border border-sky-400/50 text-sky-300 hover:bg-sky-500/20'
                                             }`}
                                     >
                                         {busyPid === pidStr
                                             ? '...'
                                             : isRetained
                                                 ? 'Retained ✓'
-                                                : 'Retain'}
+                                                : isSold
+                                                    ? `Sold (${rpRow?.team})`
+                                                    : ownedByOther
+                                                        ? `Retained (${rpRow?.team})`
+                                                        : isLiveNow
+                                                            ? 'Live Now'
+                                                            : 'Retain'}
                                     </button>
                                 )}
                             </div>
@@ -844,10 +868,13 @@ export function RetentionScreen({
                             type="button"
                             disabled={starting}
                             onClick={async () => {
+                                setLocalError(null);
                                 setStarting(true);
                                 try {
                                     audio.click();
                                     await store.startAuction?.();
+                                } catch (err: any) {
+                                    setLocalError(err?.message || 'Failed to start auction');
                                 } finally {
                                     setStarting(false);
                                 }
@@ -866,8 +893,10 @@ export function RetentionScreen({
 
 export function HomeLobby({ onOpenOfflineAi }: HomeScreenProps = {}) {
     const room = useAuctionStore((s) => s.room);
+    const myTeam = useAuctionStore((s) => s.getMyTeam());
+
     if (!room) return <HomeScreen onOpenOfflineAi={onOpenOfflineAi} />;
-    if (room.phase === 'retention') return <RetentionScreen />;
+    if (room.phase === 'retention' && myTeam) return <RetentionScreen />;
     return <LobbyScreen />;
 }
 
