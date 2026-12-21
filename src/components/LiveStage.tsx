@@ -1,30 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
     AlertTriangle,
-    Bot,
-    Crown,
+    Clock,
+    FastForward,
     Flame,
     Gavel,
     List,
     Lock,
     Pause,
+    Plane,
     Radio,
-    Shield,
-    TrendingUp,
     Trophy,
     Users,
-    X,
     Zap,
 } from 'lucide-react';
 import { audio } from '../lib/audio';
 import {
     getActivePlan,
     getCapHit,
-    getSafeBid,
+    getRetentionBlockReason,
     getSquad,
     getTeamCounts,
     getTeamRtm,
+    normalizePlayerName,
+    resolveBasePriceCr,
+    resolveSetNumber,
     useAuctionStore,
 } from '../store/useAuctionStore';
 import {
@@ -37,50 +38,41 @@ import {
     type Room,
     type TeamCode,
 } from '../types/auction';
+import { getCountryCode, PlayerPhoto, TeamShield } from './PlayerPhoto';
+import { FranchiseOverviewModal, type FranchiseOverviewData } from './FranchiseViews';
 
-const ROLE_BADGE: Record<string, [string, string]> = {
-    Batter: ['BAT', '#38bdf8'],
-    BAT: ['BAT', '#38bdf8'],
-    'WK-Batter': ['WK', '#f59e0b'],
-    WK: ['WK', '#f59e0b'],
-    'All-rounder': ['AR', '#a78bfa'],
-    AR: ['AR', '#a78bfa'],
-    'Bowler (pace)': ['PACE', '#f43f5e'],
-    'Bowler (spin)': ['SPIN', '#ec4899'],
-    BOWL: ['BOWL', '#f43f5e'],
-};
-
-function RolePills({ player }: { player: Player }) {
-    const [label, color] = ROLE_BADGE[player.role] ?? ['PLAYER', '#94a3b8'];
-    const isOs =
-        Boolean(player.is_overseas) ||
-        Boolean(player.country && player.country.toLowerCase() !== 'india');
-
-    return (
-        <span className="inline-flex items-center gap-1.5 font-mono">
-            <span
-                className="rounded-sm border px-2 py-0.5 text-[10px] font-black tracking-wider"
-                style={{
-                    backgroundColor: `${color}1f`,
-                    color,
-                    borderColor: `${color}55`,
-                }}
-            >
-                {label}
-            </span>
-            <span
-                className={`rounded-sm border px-2 py-0.5 text-[10px] font-black tracking-wider ${isOs
-                        ? 'border-sky-400/40 bg-sky-500/15 text-sky-300'
-                        : 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                    }`}
-            >
-                {isOs ? `OS · ${player.country.toUpperCase()}` : 'IND'}
-            </span>
-        </span>
-    );
+function splitPlayerName(fullName: string): { first: string; last: string } {
+    const parts = (fullName || 'Unknown Player').trim().split(/\s+/);
+    if (parts.length <= 1) return { first: '', last: parts[0] || '' };
+    return {
+        first: parts.slice(0, -1).join(' '),
+        last: parts[parts.length - 1],
+    };
 }
 
-// ==================== MID-AUCTION FRANCHISE TAKEOVER BAR ====================
+function getRatings(player: Player): { ovr: number; bat: number; bowl: number } {
+    const raw = player as Player & Record<string, any>;
+    const ovr = Number(player.rating ?? 82);
+    const r = (player.role || '').toUpperCase();
+    const isWk = r.includes('WK');
+    const isAr = r === 'AR' || r.includes('ALL');
+    const isBowl = r.includes('BOWL') || r.includes('PACE') || r.includes('SPIN');
+    const bat =
+        Number(raw.bat_ovr ?? raw.bat_rating) ||
+        (isAr ? ovr : isBowl ? Math.max(28, ovr - 40) : Math.min(99, ovr + 1));
+    const bowl =
+        Number(raw.bowl_ovr ?? raw.bowl_rating) ||
+        (isBowl
+            ? Math.min(99, ovr + 1)
+            : isAr
+                ? Math.max(50, ovr - 5)
+                : isWk
+                    ? 22
+                    : Math.max(24, ovr - 46));
+    return { ovr, bat, bowl };
+}
+
+// ==================== MID-AUCTION FRANCHISE TAKEOVER ====================
 function MidJoinPicker() {
     const room = useAuctionStore((s) => s.room);
     const members = useAuctionStore((s) => s.members);
@@ -111,21 +103,20 @@ function MidJoinPicker() {
     if (!free.length) return null;
 
     return (
-        <div className="hud-panel-gold hud-chamfer mb-3 space-y-2.5 p-3.5">
+        <div className="ipl-panel-accent mb-3 space-y-2.5 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-sm bg-emerald-500/20 px-2 py-0.5 font-mono text-[10px] font-black text-emerald-300 ring-1 ring-emerald-400/40">
-                        <Radio className="h-3 w-3" />
-                        MID-AUCTION ENTRY
+                    <span className="ipl-skew-right bg-[#00b8ff] px-2.5 py-0.5 font-mono text-[10px] font-black text-[#041024]">
+                        MID-AUCTION TAKEOVER
                     </span>
-                    <span className="text-xs font-black tracking-wide text-white uppercase">
+                    <span className="text-xs font-extrabold text-white uppercase">
                         {isAiRoom
-                            ? 'Take Over an Active AI Franchise'
-                            : 'Claim an Open Franchise Table'}
+                            ? 'Claim an Active AI Franchise'
+                            : 'Select an Open Franchise'}
                     </span>
                 </div>
                 <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                    {free.length} SEATS AVAILABLE
+                    {free.length} OPEN
                 </span>
             </div>
 
@@ -140,7 +131,6 @@ function MidJoinPicker() {
                             key={t}
                             type="button"
                             disabled={claiming !== null}
-                            style={{ borderTop: `3px solid ${TEAM_COLORS[t]}` }}
                             onClick={async () => {
                                 setClaiming(t);
                                 try {
@@ -150,28 +140,16 @@ function MidJoinPicker() {
                                     setClaiming(null);
                                 }
                             }}
-                            className="hud-tile flex flex-col items-start p-2 text-left active:scale-95 disabled:opacity-50"
+                            className="hud-tile flex items-center gap-2 p-2 text-left active:scale-95 disabled:opacity-50"
                         >
-                            <div className="flex w-full items-center justify-between">
-                                <span
-                                    className="rounded-sm px-1.5 py-0.5 font-mono text-[11px] font-black text-white"
-                                    style={{ backgroundColor: TEAM_COLORS[t] }}
-                                >
-                                    {t}
-                                </span>
-                                {isAiRoom && (
-                                    <span className="font-mono text-[9px] font-black text-cyan-300">
-                                        AI
-                                    </span>
-                                )}
-                            </div>
-                            <div className="mt-1 font-mono tabular-nums text-[11px] font-black text-emerald-400">
-                                {formatCr(purse)}
-                            </div>
-                            <div className="font-mono text-[9px] text-[var(--text-muted)]">
-                                {claiming === t
-                                    ? 'CLAIMING...'
-                                    : `SQ ${counts.total}/25 · OS ${counts.os}/8`}
+                            <TeamShield team={t} size="sm" />
+                            <div className="min-w-0">
+                                <div className="font-mono tabular-nums text-[11px] font-black text-[#f5c542]">
+                                    {purse.toFixed(2)} Cr
+                                </div>
+                                <div className="font-mono text-[9px] text-[var(--text-muted)]">
+                                    {claiming === t ? 'JOINING...' : `SQ ${counts.total}/25`}
+                                </div>
                             </div>
                         </button>
                     );
@@ -181,12 +159,13 @@ function MidJoinPicker() {
     );
 }
 
-// ==================== LATE RETENTION CARD (MID-AUCTION UNSOLD ONLY) ====================
+// ==================== LATE RETENTION CARD (SOLD / AUCTIONED DISABLED) ====================
 function LateRetentionCard() {
     const room = useAuctionStore((s) => s.room);
     const playersMap = useAuctionStore((s) => s.playersMap);
     const roomPlayers = useAuctionStore((s) => s.roomPlayers);
     const roomTeams = useAuctionStore((s) => s.roomTeams);
+    const retention = useAuctionStore((s) => s.retention);
     const retLock = useAuctionStore((s) => s.retLock);
     const lateRetOpen = useAuctionStore((s) => s.lateRetOpen);
     const latePicks = useAuctionStore((s) => s.latePicks);
@@ -221,26 +200,41 @@ function LateRetentionCard() {
         return null;
     }
 
-    // Only show franchise players who are strictly unauctioned (not sold, not live, not retained)
-    const avail = Object.values(playersMap).filter((p) => {
-        const pidStr = String(p.id);
-        const belongsToTeam =
-            p.team26 === myTeam || p.cur_team === myTeam || p.prev_team === myTeam;
-        if (!belongsToTeam) return false;
-        if (room.cur && String(room.cur) === pidStr) return false;
-        return roomPlayers.some(
-            (rp) =>
-                (String(rp.pid) === pidStr || String(rp.player_id) === pidStr) &&
-                rp.status === 'pending' &&
-                !rp.is_retained &&
-                !rp.team
-        );
-    });
+    // Deduplicate franchise players by name; disable any player already sold, live, unsold, or retained elsewhere
+    const seenNames = new Set<string>();
+    const teamRoster = Object.values(playersMap)
+        .filter((p) => {
+            const belongsToTeam =
+                p.team26 === myTeam || p.cur_team === myTeam || p.prev_team === myTeam;
+            if (!belongsToTeam) return false;
+            const nKey = normalizePlayerName(p.name);
+            if (!nKey || seenNames.has(nKey)) return false;
+            seenNames.add(nKey);
+            return true;
+        })
+        .map((p) => ({
+            player: p,
+            blockReason: getRetentionBlockReason({
+                pid: p.id,
+                myTeam,
+                room,
+                roomPlayers,
+                playersMap,
+                retention,
+            }),
+        }))
+        .sort((a, b) => Number(Boolean(a.blockReason)) - Number(Boolean(b.blockReason)));
 
-    if (!avail.length && !lateRetOpen) return null;
+    const eligibleCount = teamRoster.filter((x) => !x.blockReason).length;
+    if (!teamRoster.length && !lateRetOpen) return null;
 
     const plan = getActivePlan(room, selectedRetPlan);
-    const picks = latePicks.slice(0, 6);
+    const picks = latePicks
+        .filter((pid) => {
+            const entry = teamRoster.find((x) => String(x.player.id) === String(pid));
+            return Boolean(entry && !entry.blockReason);
+        })
+        .slice(0, 6);
     const cost = picks.reduce<number>((acc, pid, idx) => {
         const pl = playersMap[String(pid)];
         return acc + getCapHit(plan, idx, pl);
@@ -248,49 +242,68 @@ function LateRetentionCard() {
     const rtmLeft = Math.max(0, 6 - picks.length);
 
     return (
-        <div className="hud-panel-gold hud-chamfer mb-3 space-y-2.5 p-3.5">
+        <div className="ipl-panel-accent mb-3 space-y-2.5 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-mono font-black text-white uppercase">
-                    <Lock className="h-3.5 w-3.5 text-amber-400" />
+                    <Lock className="h-3.5 w-3.5 text-[#f5c542]" />
                     Late Retention Desk — {myTeam}
                 </span>
-                <span className="font-mono tabular-nums text-[11px] font-black text-amber-400">
+                <span className="font-mono tabular-nums text-[11px] font-black text-[#f5c542]">
                     {picks.length}/6 RET · {rtmLeft} RTM CARDS
                 </span>
             </div>
 
-            <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-                {avail.length ? (
-                    avail.map((p) => {
+            <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
+                {teamRoster.length ? (
+                    teamRoster.map(({ player: p, blockReason }) => {
                         const idx = picks.findIndex((x) => String(x) === String(p.id));
                         const selected = idx > -1;
                         const slotCost = selected ? getCapHit(plan, idx, p) : 0;
+                        const isDisabled = Boolean(blockReason) || saving;
 
                         return (
                             <button
                                 key={String(p.id)}
                                 type="button"
-                                disabled={saving}
+                                disabled={isDisabled}
                                 onClick={() => {
+                                    if (blockReason) return;
                                     audio.click();
                                     toggleLatePick(p.id);
                                 }}
-                                className={`rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold transition active:scale-95 ${selected
-                                        ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200'
-                                        : 'border-white/12 bg-black/45 text-slate-200 hover:border-cyan-400/50'
+                                title={
+                                    blockReason
+                                        ? `${p.name} is unavailable (${blockReason})`
+                                        : `Retain ${p.name}`
+                                }
+                                className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] font-bold transition ${blockReason
+                                        ? 'cursor-not-allowed border-rose-500/30 bg-[#1a0b14]/70 text-slate-400 line-through opacity-55'
+                                        : selected
+                                            ? 'border-emerald-400 bg-emerald-950/70 text-emerald-200'
+                                            : 'border-[#3898ff]/30 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
                                     }`}
                             >
-                                {selected ? `S${idx + 1} (₹${slotCost}Cr) · ` : '+ '}
-                                {p.name}
+                                {blockReason
+                                    ? `${p.name} [${blockReason}]`
+                                    : selected
+                                        ? `S${idx + 1} (₹${slotCost}Cr) · ${p.name}`
+                                        : `+ ${p.name}`}
                             </button>
                         );
                     })
                 ) : (
                     <span className="text-xs text-[var(--text-muted)]">
-                        No unauctioned franchise players remain. Confirm to lock all 6 RTM cards.
+                        No franchise players found. Confirm to lock all 6 RTM cards.
                     </span>
                 )}
             </div>
+
+            {eligibleCount === 0 && teamRoster.length > 0 && (
+                <div className="font-mono text-[10px] font-bold text-rose-300">
+                    All franchise players have already entered the auction — click Skip to claim 6
+                    RTM cards.
+                </div>
+            )}
 
             <div className="flex flex-wrap gap-2">
                 <button
@@ -309,7 +322,7 @@ function LateRetentionCard() {
                 >
                     {saving
                         ? 'SAVING...'
-                        : `Confirm Retentions (${picks.length} · ₹${cost}Cr · ${rtmLeft} RTM)`}
+                        : `Confirm (${picks.length} · ₹${cost}Cr · ${rtmLeft} RTM)`}
                 </button>
                 <button
                     type="button"
@@ -333,7 +346,7 @@ function LateRetentionCard() {
     );
 }
 
-// ==================== RTM CHALLENGE CONTROL SHEET ====================
+// ==================== RTM CHALLENGE SHEET ====================
 function RtmSheet({ room }: { room: Room }) {
     const getMyTeam = useAuctionStore((s) => s.getMyTeam);
     const rtmRaise = useAuctionStore((s) => s.rtmRaise);
@@ -353,24 +366,21 @@ function RtmSheet({ room }: { room: Room }) {
 
     if (stage === 1) {
         return (
-            <div className="mt-3 space-y-2.5 rounded-sm border border-amber-400/80 bg-amber-950/30 p-3.5">
+            <div className="ipl-panel border-[#f5c542] bg-[#1a1a08]/90 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 font-mono text-xs font-black tracking-wider text-amber-300 uppercase">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-xs font-black text-[#f5c542] uppercase">
                         <Zap className="h-4 w-4" />
                         RTM Stage 1 — {room.rtm_team} Challenge Window
-                    </div>
+                    </span>
                     <span className="font-mono tabular-nums text-[10px] font-bold text-slate-300">
                         WINNING BID: {formatCr(curBid)}
                     </span>
                 </div>
-
                 <p className="text-xs text-[var(--text-muted)]">
                     <b className="text-white">{room.bidder}</b> holds the highest bid at{' '}
-                    <b className="text-emerald-400">{formatCr(curBid)}</b>.{' '}
-                    <b className="text-amber-300">{room.rtm_team}</b> can match/raise via RTM or
-                    decline.
+                    <b className="text-[#f5c542]">{formatCr(curBid)}</b>.{' '}
+                    <b className="text-[#00b8ff]">{room.rtm_team}</b> can match/raise or decline.
                 </p>
-
                 {myTeam === room.rtm_team ? (
                     <>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -382,7 +392,7 @@ function RtmSheet({ room }: { room: Room }) {
                                         audio.click();
                                         setRaiseVal((curBid + delta).toFixed(2));
                                     }}
-                                    className="hud-btn-secondary px-2.5 py-1.5 font-mono text-[11px] active:scale-95"
+                                    className="hud-btn-secondary px-2.5 py-1.5 font-mono text-[11px]"
                                 >
                                     {delta === 0 ? `MATCH ${formatCr(curBid)}` : `+${delta} CR`}
                                 </button>
@@ -393,7 +403,7 @@ function RtmSheet({ room }: { room: Room }) {
                                 min={curBid}
                                 value={raiseVal}
                                 onChange={(e) => setRaiseVal(e.target.value)}
-                                className="w-24 rounded-sm border border-amber-400/50 bg-black/65 px-2.5 py-1.5 font-mono tabular-nums text-xs font-black text-amber-300 outline-none"
+                                className="w-24 rounded-sm border border-[#f5c542]/60 bg-[#040d21] px-2.5 py-1.5 font-mono tabular-nums text-xs font-black text-[#f5c542] outline-none"
                             />
                         </div>
                         <div className="flex gap-2">
@@ -414,8 +424,8 @@ function RtmSheet({ room }: { room: Room }) {
                         </div>
                     </>
                 ) : (
-                    <p className="font-mono text-[11px] font-bold text-amber-200/80 uppercase">
-                        Standby — Awaiting {room.rtm_team} RTM decision...
+                    <p className="font-mono text-[11px] font-bold text-[#f5c542]/80 uppercase">
+                        Standby — Awaiting {room.rtm_team} decision...
                     </p>
                 )}
             </div>
@@ -423,13 +433,13 @@ function RtmSheet({ room }: { room: Room }) {
     }
 
     return (
-        <div className="mt-3 space-y-2.5 rounded-sm border border-emerald-400/80 bg-emerald-950/30 p-3.5">
-            <div className="flex items-center gap-1.5 font-mono text-xs font-black tracking-wider text-emerald-300 uppercase">
+        <div className="ipl-panel border-emerald-400 bg-emerald-950/40 p-3.5 space-y-2.5">
+            <div className="flex items-center gap-1.5 font-mono text-xs font-black text-emerald-300 uppercase">
                 <Zap className="h-4 w-4" />
-                RTM Stage 2 — {room.bidder} Final Match Decision
+                RTM Stage 2 — {room.bidder} Final Verdict
             </div>
             <p className="text-xs text-[var(--text-muted)]">
-                <b className="text-amber-300">{room.rtm_team}</b> countered with an RTM price of{' '}
+                <b className="text-[#f5c542]">{room.rtm_team}</b> countered with{' '}
                 <b className="tabular-nums text-emerald-400">{formatCr(curBid)}</b>.
             </p>
             {myTeam === room.bidder ? (
@@ -437,7 +447,7 @@ function RtmSheet({ room }: { room: Room }) {
                     <button
                         type="button"
                         onClick={() => void rtmRespond(true)}
-                        className="flex-1 rounded-sm bg-emerald-500 py-2.5 font-mono text-xs font-black tracking-wider text-slate-950 uppercase transition hover:brightness-110 active:scale-95"
+                        className="flex-1 rounded-sm bg-emerald-500 py-2.5 font-mono text-xs font-black text-slate-950 uppercase"
                     >
                         Accept &amp; Sign ({formatCr(curBid)})
                     </button>
@@ -451,14 +461,14 @@ function RtmSheet({ room }: { room: Room }) {
                 </div>
             ) : (
                 <p className="font-mono text-[11px] font-bold text-emerald-200/80 uppercase">
-                    Standby — Awaiting {room.bidder} final verdict...
+                    Standby — Awaiting {room.bidder} decision...
                 </p>
             )}
         </div>
     );
 }
 
-// ==================== LIVE ONLINE BROADCAST STAGE ====================
+// ==================== MAIN BROADCAST LIVE STAGE ====================
 export function LiveStage() {
     const room = useAuctionStore((s) => s.room);
     const playersMap = useAuctionStore((s) => s.playersMap);
@@ -474,14 +484,21 @@ export function LiveStage() {
 
     const getMyTeam = useAuctionStore((s) => s.getMyTeam);
     const getTeamPurse = useAuctionStore((s) => s.getTeamPurse);
+    const isHost = useAuctionStore((s) => s.isHost);
     const isTeamAi = useAuctionStore((s) => s.isTeamAi);
     const placeBid = useAuctionStore((s) => s.placeBid);
+    const skipSet = useAuctionStore((s) => s.skipSet);
     const setModalOpen = useAuctionStore((s) => s.setModalOpen);
     const setActiveTab = useAuctionStore((s) => s.setActiveTab);
 
-    const [inspectTeam, setInspectTeam] = useState<TeamCode | null>(null);
+    const [skippingSet, setSkippingSet] = useState(false);
+    const [franchiseModal, setFranchiseModal] = useState<{
+        open: boolean;
+        team: TeamCode | null;
+        mode: 'overview' | 'squad';
+    }>({ open: false, team: null, mode: 'overview' });
 
-    // Refs updated at 60 FPS with ZERO React state re-renders
+    // 60 FPS Timer Refs (zero React re-renders per frame)
     const timerTextRef = useRef<HTMLSpanElement>(null);
     const timerBoxRef = useRef<HTMLDivElement>(null);
     const progressBarRef = useRef<HTMLDivElement>(null);
@@ -519,9 +536,7 @@ export function LiveStage() {
                 lastKeyRef.current = '';
                 lastTickSecRef.current = null;
                 document.title =
-                    r.status === 'ended'
-                        ? 'AUCTION ENDED | IPL Mega Auction'
-                        : 'IPL Mega Auction 2027';
+                    r.status === 'ended' ? 'AUCTION ENDED | IPL Auction' : 'IPL Auction 2027';
                 return;
             }
 
@@ -545,7 +560,7 @@ export function LiveStage() {
             const urgent = !paused && !r.rtm_on && rawLeft > 0 && rawLeft <= 3000;
 
             if (timerTextRef.current) {
-                timerTextRef.current.textContent = `${(rawLeft / 1000).toFixed(1)}s`;
+                timerTextRef.current.textContent = `${(rawLeft / 1000).toFixed(1)} s`;
             }
             if (timerBoxRef.current) {
                 timerBoxRef.current.classList.toggle('timer-urgent', urgent);
@@ -575,12 +590,8 @@ export function LiveStage() {
 
             const p = st.playersMap[String(r.cur)];
             if (p) {
-                const displayAmt = Number(r.bidder ? r.bid : (p.base ?? p.base_price) ?? 0);
-                const prefix = paused
-                    ? '[PAUSED] '
-                    : `[${String(Math.max(0, sec)).padStart(2, '0')}s] `;
-                const rtmTag = r.rtm_on ? 'RTM ' : '';
-                const nextTitle = `${prefix}${rtmTag}${formatCr(displayAmt)} - ${p.name}`;
+                const displayAmt = Number(r.bidder ? r.bid : resolveBasePriceCr(p));
+                const nextTitle = `${paused ? '[PAUSED] ' : `[${String(Math.max(0, sec)).padStart(2, '0')}s] `}${formatCr(displayAmt)} - ${p.name}`;
                 if (document.title !== nextTitle) document.title = nextTitle;
             }
         };
@@ -589,197 +600,150 @@ export function LiveStage() {
         return () => cancelAnimationFrame(rafId);
     }, []);
 
+    // Desktop keyboard shortcuts (Space = Bid, F = Franchises, U = Upcoming Pool)
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            const tag = (e.target as HTMLElement | null)?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            if (e.code === 'Space' && !franchiseModal.open) {
+                e.preventDefault();
+                void placeBid();
+            } else if (e.key.toLowerCase() === 'f') {
+                setFranchiseModal((cur) => ({
+                    open: !cur.open,
+                    team: getMyTeam() || 'CSK',
+                    mode: 'overview',
+                }));
+            } else if (e.key.toLowerCase() === 'u') {
+                setModalOpen(true, 'up');
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [franchiseModal.open, placeBid, getMyTeam, setModalOpen]);
+
+    const franchiseOverviewList = useMemo<FranchiseOverviewData[]>(() => {
+        return TEAMS.map((team) => ({
+            team,
+            purse: getTeamPurse(team),
+            rtm: getTeamRtm(roomTeams, team, retention, getActivePlan(room, selectedRetPlan)),
+            isAi: isTeamAi(team),
+            squad: getSquad(roomPlayers, team, playersMap, retention).map((rp) => ({
+                pid: rp.pid,
+                price: rp.price,
+                isRetained: Boolean(rp.is_retained || rp.status === 'retained'),
+                player: rp.player,
+            })),
+        }));
+    }, [room, roomTeams, roomPlayers, playersMap, retention, selectedRetPlan, getTeamPurse, isTeamAi]);
+
     if (!room) return null;
 
     const myTeam = getMyTeam();
     const activePlan = getActivePlan(room, selectedRetPlan);
-    const soldTotal = roomPlayers.filter((rp) => rp.status === 'sold').length;
-    const inspectedSquad = inspectTeam
-        ? getSquad(roomPlayers, inspectTeam, playersMap, retention)
-        : [];
+    const totalPoolCount = roomPlayers.filter(
+        (rp) => !rp.is_retained && rp.status !== 'retained'
+    ).length;
+    const completedLotsCount = roomPlayers.filter(
+        (rp) => rp.status === 'sold' || rp.status === 'unsold'
+    ).length;
+    const remainingLotsCount = Math.max(0, totalPoolCount - completedLotsCount);
+    const totalSetsCount = Math.max(
+        14,
+        ...Object.values(playersMap).map((p) => resolveSetNumber(p))
+    );
 
     if (room.status === 'ended') {
         return (
-            <div className="hud-panel-gold hud-chamfer hud-scanline space-y-3 p-8 text-center">
-                <Trophy className="mx-auto h-10 w-10 text-amber-400" />
-                <div className="font-broadcast text-5xl leading-none font-bold text-white">
-                    AUCTION <span className="text-amber-400">CONCLUDED</span>
+            <div className="mx-auto max-w-4xl py-6">
+                <div className="ipl-panel-accent space-y-4 p-8 text-center">
+                    <Trophy className="mx-auto h-12 w-12 text-[#f5c542]" />
+                    <div className="font-broadcast text-5xl leading-none font-bold text-white">
+                        AUCTION <span className="text-[#f5c542]">CONCLUDED</span>
+                    </div>
+                    <p className="mx-auto max-w-md text-xs text-[var(--text-muted)]">
+                        All sets are complete. Review final franchise rosters, build your Playing
+                        XI, or simulate the season.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() =>
+                                setFranchiseModal({
+                                    open: true,
+                                    team: myTeam || 'CSK',
+                                    mode: 'overview',
+                                })
+                            }
+                            className="paddle-btn px-6 py-3 text-xs"
+                        >
+                            FRANCHISE OVERVIEW
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('sq')}
+                            className="hud-btn-secondary px-6 py-3 text-xs"
+                        >
+                            PLAYING XI &amp; SIMULATOR
+                        </button>
+                    </div>
                 </div>
-                <p className="mx-auto max-w-md text-xs text-[var(--text-muted)]">
-                    All player sets are finalized. Open the Squads &amp; Telemetry desk to review
-                    franchise ratings, pick your Playing XI, or run the season simulator.
-                </p>
-                <button
-                    type="button"
-                    onClick={() => setActiveTab('sq')}
-                    className="paddle-btn mt-2 px-7 py-3 text-xs"
-                >
-                    Open Squads &amp; Leaderboard
-                </button>
+
+                {franchiseModal.open && (
+                    <FranchiseOverviewModal
+                        franchises={franchiseOverviewList}
+                        myTeam={myTeam}
+                        initialTeam={franchiseModal.team}
+                        initialMode={franchiseModal.mode}
+                        onClose={() =>
+                            setFranchiseModal((s) => ({ ...s, open: false }))
+                        }
+                    />
+                )}
             </div>
         );
     }
 
     const player = room.cur ? playersMap[String(room.cur)] : null;
-
-    // ==================== SOLD / UNSOLD / TRANSITION PLATE ====================
-    if (!player) {
-        const resPlayerName = room.res_pid ? playersMap[String(room.res_pid)]?.name ?? '' : '';
-        const isSold = room.res_kind === 'sold';
-        const isUnsold = room.res_kind === 'unsold';
-        const winnerTeam = room.res_team as TeamCode | null;
-        const winnerColor = winnerTeam ? TEAM_COLORS[winnerTeam] : '#10b981';
-
-        const nextPending = roomPlayers
-            .filter(
-                (x) =>
-                    x.status === 'pending' &&
-                    !x.is_retained &&
-                    !x.team &&
-                    String(x.pid) !== String(room.cur)
-            )
-            .map((x) => playersMap[String(x.pid)])
-            .filter((x): x is Player => Boolean(x))
-            .sort(
-                (a, b) =>
-                    Number((a.set_order ?? a.set_no) ?? 1) -
-                    Number((b.set_order ?? b.set_no) ?? 1)
-            )[0];
-        const nextSetName = nextPending
-            ? nextPending.set_name || `Set ${(nextPending.set_order ?? nextPending.set_no) ?? 1}`
-            : 'Auction complete';
-
-        return (
-            <div className="space-y-3 pb-24">
-                <MidJoinPicker />
-                <LateRetentionCard />
-
-                <motion.div
-                    key={`${room.res_kind}_${room.res_pid}`}
-                    initial={{ scale: 0.96, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-                    className="hud-panel-gold hud-chamfer stamp-slam space-y-3 p-7 text-center"
-                    style={{
-                        borderColor: isSold
-                            ? winnerColor
-                            : isUnsold
-                                ? '#e11d48'
-                                : 'rgba(240, 180, 58, 0.55)',
-                    }}
-                >
-                    {isSold ? (
-                        <>
-                            <div
-                                className="mx-auto inline-flex items-center gap-1.5 rounded-sm px-4 py-1 font-mono text-xs font-black tracking-[0.22em] text-white uppercase"
-                                style={{ backgroundColor: winnerColor }}
-                            >
-                                <Gavel className="h-3.5 w-3.5" />
-                                HAMMER DOWN — SOLD
-                            </div>
-                            <div className="font-broadcast text-5xl leading-none font-bold text-white sm:text-6xl">
-                                {resPlayerName}
-                            </div>
-                            <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-sm font-black">
-                                {winnerTeam && (
-                                    <span
-                                        className="rounded-sm px-2.5 py-0.5 text-xs text-white"
-                                        style={{ backgroundColor: winnerColor }}
-                                    >
-                                        {winnerTeam}
-                                    </span>
-                                )}
-                                <span className="text-slate-300">
-                                    {winnerTeam ? TEAM_NAMES[winnerTeam].toUpperCase() : 'FRANCHISE'}
-                                </span>
-                                <span className="tabular-nums text-emerald-400">
-                                    {formatCr(room.res_price ?? 0)}
-                                </span>
-                            </div>
-                        </>
-                    ) : isUnsold ? (
-                        <>
-                            <div className="mx-auto inline-flex items-center gap-1.5 rounded-sm bg-rose-600 px-4 py-1 font-mono text-xs font-black tracking-[0.22em] text-white uppercase">
-                                PASSED — UNSOLD
-                            </div>
-                            <div className="font-broadcast text-5xl leading-none font-bold text-white">
-                                {resPlayerName}
-                            </div>
-                        </>
-                    ) : (
-                        <div className="inline-flex items-center gap-2 font-mono text-xs font-black tracking-widest text-amber-300 uppercase">
-                            <Radio className="h-4 w-4 animate-pulse" />
-                            PREPARING NEXT RANDOM DRAW — {nextSetName}
-                        </div>
-                    )}
-
-                    {room.res_setdone && (
-                        <div className="font-mono text-[11px] font-bold text-cyan-300 uppercase">
-                            SET COMPLETE · NEXT UP: {nextSetName}
-                        </div>
-                    )}
-
-                    <div className="mx-auto mt-2 h-1.5 max-w-md overflow-hidden rounded-sm bg-black/50">
-                        <div
-                            ref={resBarRef}
-                            className="h-full w-full bg-gradient-to-r from-cyan-400 via-amber-400 to-emerald-400"
-                        />
-                    </div>
-
-                    {room.status === 'paused' && (
-                        <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-amber-300 uppercase">
-                            <Pause className="h-3.5 w-3.5" />
-                            AUCTION PAUSED BY HOST
-                        </div>
-                    )}
-                </motion.div>
-            </div>
-        );
-    }
-
-    // ==================== ACTIVE LOT CALCULATIONS ====================
-    const baseVal = Number((player.base ?? player.base_price) ?? 0.5);
+    const baseVal = player ? resolveBasePriceCr(player) : 0.5;
     const curVal = Number(room.bidder ? room.bid : baseVal);
     const nextBid = room.bidder
         ? Number((Number(room.bid) + nextBidIncrement(Number(room.bid))).toFixed(2))
         : baseVal;
     const jumpOneBid = Number((Math.max(curVal, nextBid) + 1).toFixed(2));
-    const leadingCol = room.bidder ? TEAM_COLORS[room.bidder] : '#f0b43a';
+    const leadingCol = room.bidder ? TEAM_COLORS[room.bidder] : '#f5c542';
     const isLeading = Boolean(myTeam && room.bidder === myTeam);
-    const watched = Boolean(watchlist[String(player.id)]);
-    const wLimit = Number(watchMax[String(player.id)] || 0);
+    const watched = Boolean(player && watchlist[String(player.id)]);
+    const wLimit = player ? Number(watchMax[String(player.id)] || 0) : 0;
     const overLimit = watched && wLimit > 0 && curVal > wLimit;
     const isWar = Boolean(room.bidder) && (Number(room.bid) >= 10 || lotBids.length >= 6);
 
-    const setOrder = Number((player.set_order ?? player.set_no) ?? 1);
+    const setOrder = player ? resolveSetNumber(player) : 1;
+    const seenLeftInSetNames = new Set<string>();
     const leftInSet = roomPlayers.filter((x) => {
         if (x.status !== 'pending' || x.is_retained || Boolean(x.team)) return false;
         const pl = playersMap[String(x.pid)];
-        const sNum = Number(((pl?.set_order ?? pl?.set_no) ?? x.set_no) ?? 1);
-        return sNum === setOrder;
+        if ((pl ? resolveSetNumber(pl) : resolveSetNumber(x)) !== setOrder) return false;
+        const nKey = normalizePlayerName(pl?.name) || String(x.pid);
+        if (seenLeftInSetNames.has(nKey)) return false;
+        seenLeftInSetNames.add(nKey);
+        return true;
     }).length;
 
-    const origTeam = (player.team26 || player.cur_team || player.prev_team || null) as TeamCode | null;
-    const origActive = Boolean(
-        origTeam && members.some((m) => m.team === origTeam && !m.removed)
-    );
-    const origRtm = origTeam ? getTeamRtm(roomTeams, origTeam, retention, activePlan) : 0;
-
     const myPurse = myTeam ? getTeamPurse(myTeam) : 0;
-    const mySafeBid = myTeam
-        ? getSafeBid(roomTeams, roomPlayers, playersMap, myTeam, retention)
-        : 0;
     const myCounts = myTeam
         ? getTeamCounts(roomPlayers, playersMap, myTeam, retention)
         : null;
-
-    const isPlayerOs =
-        Boolean(player.is_overseas) ||
-        Boolean(player.country && player.country.toLowerCase() !== 'india');
+    const isPlayerOs = Boolean(
+        player &&
+        (Boolean(player.is_overseas) ||
+            Boolean(player.country && player.country.toLowerCase() !== 'india'))
+    );
     const squadFull = Boolean(myCounts && myCounts.total >= 25);
     const osFull = Boolean(isPlayerOs && myCounts && myCounts.os >= 8);
 
     const btnDisabled =
+        !player ||
         isBidding ||
         !myTeam ||
         room.status !== 'live' ||
@@ -793,20 +757,22 @@ export function LiveStage() {
 
     const btnLabel =
         room.status === 'paused'
-            ? 'AUCTION PAUSED'
+            ? 'PAUSED'
             : !myTeam
-                ? 'CLAIM A FRANCHISE TO BID'
-                : isLeading
-                    ? 'LEADING BID — STANDING BY'
-                    : squadFull
-                        ? 'SQUAD FULL (25/25)'
-                        : osFull
-                            ? 'OVERSEAS FULL (8/8)'
-                            : isBidding
-                                ? 'PLACING BID...'
-                                : myPurse < nextBid
-                                    ? 'INSUFFICIENT PURSE'
-                                    : `RAISE PADDLE · ${formatCr(nextBid)}`;
+                ? 'PICK A FRANCHISE'
+                : !player
+                    ? 'NEXT LOT...'
+                    : isLeading
+                        ? 'LEADING BID'
+                        : squadFull
+                            ? 'SQUAD FULL (25)'
+                            : osFull
+                                ? 'OVERSEAS FULL (8)'
+                                : isBidding
+                                    ? 'BIDDING...'
+                                    : myPurse < nextBid
+                                        ? 'LOW PURSE'
+                                        : `BID ${formatCr(nextBid)}`;
 
     const myRtmTurn =
         Boolean(room.rtm_on) &&
@@ -814,404 +780,490 @@ export function LiveStage() {
         ((Number(room.rtm_stage || 1) === 1 && myTeam === room.rtm_team) ||
             (Number(room.rtm_stage || 1) === 2 && myTeam === room.bidder));
 
+    const nameParts = splitPlayerName(player?.name || '');
+    const ratings = player ? getRatings(player) : { ovr: 80, bat: 80, bowl: 40 };
+    const origTeam = player
+        ? ((player.team26 || player.cur_team || player.prev_team || null) as TeamCode | null)
+        : null;
+    const origActive = Boolean(
+        origTeam && members.some((m) => m.team === origTeam && !m.removed)
+    );
+    const origRtm = origTeam ? getTeamRtm(roomTeams, origTeam, retention, activePlan) : 0;
+
     return (
-        <div className="space-y-3 pb-28">
+        <div className="mx-auto max-w-6xl space-y-2.5 pb-24">
+            {/* TOP BROADCAST MASTHEAD (IPL AUCTION + YOUR FRANCHISE) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-2">
+                    <span className="font-broadcast text-3xl leading-none font-bold italic text-white">
+                        IPL
+                    </span>
+                    <span className="ipl-skew-both bg-[#00b8ff] px-2.5 py-0.5 font-mono text-[10px] font-black tracking-wider text-[#041024]">
+                        AUCTION
+                    </span>
+                    <span className="hidden rounded-sm border border-rose-500/40 bg-rose-600/20 px-2 py-0.5 font-mono text-[10px] font-black text-rose-300 sm:inline-flex sm:items-center sm:gap-1.5">
+                        <span className="live-dot h-1.5 w-1.5 rounded-full bg-rose-500" />
+                        {room.status === 'paused' ? 'PAUSED' : 'LIVE'}
+                    </span>
+                </div>
+
+                {myTeam && (
+                    <button
+                        type="button"
+                        onClick={() =>
+                            setFranchiseModal({ open: true, team: myTeam, mode: 'overview' })
+                        }
+                        className="ipl-skew-left flex items-center gap-2.5 border border-[#00b8ff]/55 bg-[#081d45]/95 pr-3 pl-4 py-1 text-left transition hover:border-[#f5c542]"
+                    >
+                        <TeamShield team={myTeam} size="sm" />
+                        <div>
+                            <div className="font-mono text-[9px] font-bold text-[#f5c542] uppercase">
+                                Your Franchise
+                            </div>
+                            <div className="text-xs leading-tight font-extrabold text-white">
+                                {TEAM_NAMES[myTeam]}
+                            </div>
+                        </div>
+                        <span className="ml-1 h-6 w-1.5 bg-[#f5c542]" />
+                    </button>
+                )}
+            </div>
+
+            {/* SUB-HEADER TELEMETRY STRIP (ROUND / SET / LOT / REMAINING / ON THE BLOCK) */}
+            <div className="ipl-panel flex flex-wrap items-center justify-between gap-2 overflow-hidden pr-3 text-[11px]">
+                <div className="flex flex-wrap items-center gap-3">
+                    <span className="ipl-skew-right bg-[#00b8ff] px-3.5 py-1.5 font-mono text-[11px] font-black tracking-wider text-[#041024] uppercase">
+                        ROUND 1 — {(player?.set_name || `SET ${setOrder}`).toUpperCase()}
+                    </span>
+                    <span className="font-mono font-bold text-slate-200">
+                        Set {setOrder} of {totalSetsCount}
+                    </span>
+                    <span className="hidden text-white/25 sm:inline">|</span>
+                    <span className="font-mono tabular-nums font-bold text-slate-200">
+                        Lot {Math.min(completedLotsCount + (player ? 1 : 0), totalPoolCount)} of{' '}
+                        {totalPoolCount || 250}
+                    </span>
+                    <span className="hidden text-white/25 sm:inline">|</span>
+                    <span className="hidden font-mono tabular-nums text-slate-300 md:inline">
+                        {remainingLotsCount} Remaining ({leftInSet} in set)
+                    </span>
+                </div>
+                <span className="font-mono text-[11px] font-black tracking-widest text-[#f5c542] uppercase">
+                    {player ? 'ON THE BLOCK' : room.res_kind === 'sold' ? 'SOLD' : 'NEXT LOT'}
+                </span>
+            </div>
+
             <MidJoinPicker />
             <LateRetentionCard />
 
-            {/* PRIMARY BROADCAST FLOOR CARD */}
-            <AnimatePresence mode="wait">
-                <motion.div
-                    key={String(player.id)}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    transition={{ duration: 0.16 }}
-                    className={`hud-panel-gold hud-chamfer overflow-hidden transition-colors duration-200 ${isWar ? 'war-pulse' : ''
-                        }`}
-                    style={{
-                        borderColor: leadingCol,
-                        backgroundImage: room.bidder
-                            ? `radial-gradient(circle at top right, ${leadingCol}26, var(--surface-2) 68%)`
-                            : undefined,
-                    }}
-                >
-                    {/* DYNAMIC FRANCHISE ACCENT RAIL */}
-                    <div
-                        className="h-1 w-full transition-colors duration-200"
-                        style={{ backgroundColor: leadingCol }}
-                    />
+            {/* MAIN TWO-COLUMN BROADCAST GRID (LEFT: PLAYER + BID + HISTORY | RIGHT: FRANCHISES) */}
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+                {/* LEFT STAGE COLUMN (8 COLS) */}
+                <div className="space-y-3 lg:col-span-8">
+                    {!player ? (
+                        /* SOLD / UNSOLD TRANSITION PLATE */
+                        <motion.div
+                            key={`${room.res_kind}_${room.res_pid}`}
+                            initial={{ scale: 0.96, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            className="ipl-panel-accent stamp-slam flex min-h-[260px] flex-col items-center justify-center gap-3 p-6 text-center"
+                            style={{
+                                borderColor:
+                                    room.res_kind === 'sold' && room.res_team
+                                        ? TEAM_COLORS[room.res_team as TeamCode]
+                                        : room.res_kind === 'unsold'
+                                            ? '#ef4444'
+                                            : '#00b8ff',
+                            }}
+                        >
+                            {room.res_pid && playersMap[String(room.res_pid)] && (
+                                <PlayerPhoto
+                                    player={playersMap[String(room.res_pid)]}
+                                    teamAccent={
+                                        room.res_team
+                                            ? TEAM_COLORS[room.res_team as TeamCode]
+                                            : '#ef4444'
+                                    }
+                                    className="h-28 w-28"
+                                />
+                            )}
 
-                    <div className="space-y-3 p-4">
-                        {/* STATUS HEADER STRIP */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-black">
-                                <span className="inline-flex items-center gap-1.5 rounded-sm bg-rose-600/20 px-2 py-0.5 text-rose-400 ring-1 ring-rose-500/40">
-                                    <span className="live-dot h-1.5 w-1.5 rounded-full bg-rose-500" />
-                                    {room.status === 'paused' ? 'PAUSED' : 'ON AIR'}
-                                </span>
-                                {isWar && (
-                                    <span className="inline-flex items-center gap-1 rounded-sm bg-gradient-to-r from-rose-600 to-amber-500 px-2 py-0.5 text-white">
-                                        <Flame className="h-3 w-3" />
-                                        BIDDING WAR
-                                    </span>
-                                )}
-                                <span className="rounded-sm bg-amber-400/15 px-2 py-0.5 text-amber-300 ring-1 ring-amber-400/35">
-                                    SET {setOrder}/14 · {(player.set_name || 'POOL').toUpperCase()} ({leftInSet} LEFT)
-                                </span>
-                            </div>
-
-                            <RolePills player={player} />
-                        </div>
-
-                        {watched && (
-                            <div
-                                className={`flex items-center gap-2 rounded-sm border px-3 py-1.5 font-mono text-[11px] font-black uppercase ${overLimit
-                                        ? 'border-rose-400 bg-rose-950/75 text-rose-200'
-                                        : 'border-amber-400/70 bg-amber-950/60 text-amber-200'
-                                    }`}
-                            >
-                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                                {overLimit
-                                    ? `WATCHLIST ALERT — EXCEEDS YOUR ${formatCr(wLimit)} CEILING`
-                                    : `WATCHLIST TARGET${wLimit > 0 ? ` · MAX BUDGET ${formatCr(wLimit)}` : ''}`}
-                            </div>
-                        )}
-
-                        {/* TWO-COLUMN BROADCAST STAGE (IDENTITY + PODIUM) */}
-                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                            {/* LEFT: PLAYER LOWER-THIRD PLATE (7 COLS) */}
-                            <div className="flex flex-col justify-between space-y-3 lg:col-span-7">
-                                <div>
-                                    <h2 className="font-broadcast text-5xl leading-[0.94] font-bold tracking-wide text-white sm:text-6xl">
-                                        {player.name}
-                                    </h2>
-
-                                    <div className="mt-3 grid grid-cols-3 gap-2">
-                                        <div className="hud-tile px-3 py-2">
-                                            <div className="font-mono text-[9px] text-[var(--text-muted)]">
-                                                BASE PRICE
-                                            </div>
-                                            <div className="font-mono tabular-nums text-sm font-black text-white">
-                                                {formatCr(baseVal)}
-                                            </div>
-                                        </div>
-                                        <div className="hud-tile px-3 py-2">
-                                            <div className="font-mono text-[9px] text-[var(--text-muted)]">
-                                                SCOUT OVR
-                                            </div>
-                                            <div className="font-mono tabular-nums text-sm font-black text-amber-300">
-                                                {player.rating ?? 82} / 99
-                                            </div>
-                                        </div>
-                                        <div className="hud-tile px-3 py-2">
-                                            <div className="font-mono text-[9px] text-[var(--text-muted)]">
-                                                PREVIOUS TEAM
-                                            </div>
-                                            <div className="flex items-center gap-1 font-mono text-sm font-black text-cyan-300">
-                                                <span>{origTeam || 'POOL'}</span>
-                                                {room.mode === 'm2' && origActive && origRtm > 0 && (
-                                                    <span className="rounded-sm bg-amber-400/20 px-1 text-[9px] text-amber-300">
-                                                        RTM {origRtm}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        </div>
+                            {room.res_kind === 'sold' ? (
+                                <>
+                                    <div className="ipl-skew-both bg-emerald-500 px-5 py-1 font-mono text-xs font-black tracking-[0.2em] text-[#041024]">
+                                        HAMMER DOWN — SOLD
                                     </div>
+                                    <div className="font-broadcast text-5xl leading-none font-bold text-white">
+                                        {room.res_pid
+                                            ? playersMap[String(room.res_pid)]?.name ?? 'Player'
+                                            : 'Player'}
+                                    </div>
+                                    {room.res_team && (
+                                        <div className="flex items-center gap-2 font-mono text-base font-black text-[#f5c542]">
+                                            <TeamShield
+                                                team={room.res_team as TeamCode}
+                                                size="sm"
+                                            />
+                                            <span>
+                                                {TEAM_NAMES[room.res_team as TeamCode].toUpperCase()}{' '}
+                                                · {formatCr(room.res_price ?? 0)}
+                                            </span>
+                                        </div>
+                                    )}
+                                </>
+                            ) : room.res_kind === 'unsold' ? (
+                                <>
+                                    <div className="ipl-skew-both bg-rose-600 px-5 py-1 font-mono text-xs font-black tracking-[0.2em] text-white">
+                                        PASSED — UNSOLD
+                                    </div>
+                                    <div className="font-broadcast text-5xl leading-none font-bold text-white">
+                                        {room.res_pid
+                                            ? playersMap[String(room.res_pid)]?.name ?? 'Player'
+                                            : 'Player'}
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="inline-flex items-center gap-2 font-mono text-xs font-black text-[#00b8ff]">
+                                    <Radio className="h-4 w-4 animate-pulse" />
+                                    DRAWING NEXT RANDOM PLAYER...
                                 </div>
+                            )}
 
-                                {/* LIVE BID TAPE */}
-                                <div className="rounded-sm border border-white/10 bg-black/45 p-2.5">
-                                    <div className="mb-1.5 flex items-center justify-between font-mono text-[10px] font-black text-slate-400">
-                                        <span className="inline-flex items-center gap-1">
-                                            <TrendingUp className="h-3 w-3 text-cyan-400" />
-                                            LIVE BIDDING TAPE
-                                        </span>
-                                        <span className="tabular-nums">{lotBids.length} BIDS</span>
-                                    </div>
-                                    {lotBids.length === 0 ? (
-                                        <div className="font-mono text-[11px] text-slate-500">
-                                            Awaiting opening paddle at {formatCr(baseVal)}...
+                            {room.res_setdone && (
+                                <div className="rounded-sm bg-[#00b8ff]/15 px-3 py-1 font-mono text-[11px] font-black text-[#00b8ff]">
+                                    SET COMPLETE · MOVING TO NEXT SET
+                                </div>
+                            )}
+
+                            <div className="mt-1 h-1.5 w-full max-w-sm overflow-hidden rounded-sm bg-[#030b1c]">
+                                <div
+                                    ref={resBarRef}
+                                    className="h-full w-full bg-gradient-to-r from-[#00b8ff] to-[#f5c542]"
+                                />
+                            </div>
+
+                            {room.status === 'paused' && (
+                                <div className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#f5c542]">
+                                    <Pause className="h-3.5 w-3.5" />
+                                    PAUSED BY HOST
+                                </div>
+                            )}
+                        </motion.div>
+                    ) : (
+                        <>
+                            {/* 1. PLAYER SPOTLIGHT CARD (PHOTO + NAME + RATINGS) */}
+                            <AnimatePresence mode="wait">
+                                <motion.div
+                                    key={String(player.id)}
+                                    initial={{ opacity: 0, y: 8 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    exit={{ opacity: 0, y: -6 }}
+                                    transition={{ duration: 0.16 }}
+                                    className={`ipl-panel-accent p-3.5 sm:p-4 ${isWar ? 'war-pulse' : ''
+                                        }`}
+                                >
+                                    {watched && (
+                                        <div
+                                            className={`mb-3 flex items-center gap-2 rounded-sm border px-3 py-1.5 font-mono text-[11px] font-black uppercase ${overLimit
+                                                    ? 'border-rose-400 bg-rose-950/80 text-rose-200'
+                                                    : 'border-[#f5c542] bg-[#2a2208]/80 text-[#ffe07d]'
+                                                }`}
+                                        >
+                                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                            {overLimit
+                                                ? `WATCHLIST ALERT — OVER YOUR ${formatCr(wLimit)} LIMIT`
+                                                : `WATCHLIST TARGET${wLimit > 0 ? ` · MAX ${formatCr(wLimit)}` : ''}`}
                                         </div>
-                                    ) : (
-                                        <div className="space-y-1">
-                                            {lotBids.slice(0, 4).map((b, i) => (
-                                                <div
-                                                    key={`${b.team}-${b.amount}-${b.ts}-${i}`}
-                                                    className={`flex items-center justify-between font-mono text-[11px] ${i === 0
-                                                            ? 'font-black text-white'
-                                                            : 'text-slate-400'
-                                                        }`}
-                                                >
-                                                    <span className="flex items-center gap-1.5">
-                                                        <span
-                                                            className="inline-block h-2 w-2 rounded-full"
-                                                            style={{
-                                                                backgroundColor:
-                                                                    TEAM_COLORS[b.team],
-                                                            }}
-                                                        />
-                                                        <span>
-                                                            {b.team}{' '}
-                                                            {b.team === myTeam
-                                                                ? '(YOU)'
-                                                                : isTeamAi(b.team)
-                                                                    ? '(AI)'
-                                                                    : ''}
+                                    )}
+
+                                    <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch">
+                                        {/* LEFT: PLAYER PHOTO PORTRAIT */}
+                                        <PlayerPhoto
+                                            player={player}
+                                            teamAccent={room.bidder ? leadingCol : undefined}
+                                            className="mx-auto h-44 w-44 sm:mx-0 sm:h-48 sm:w-44"
+                                        />
+
+                                        {/* CENTER: PLAYER IDENTITY */}
+                                        <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
+                                            <div>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    {isWar && (
+                                                        <span className="inline-flex items-center gap-1 rounded-sm bg-rose-600 px-2 py-0.5 font-mono text-[10px] font-black text-white">
+                                                            <Flame className="h-3 w-3" />
+                                                            BIDDING WAR
                                                         </span>
+                                                    )}
+                                                    {room.mode === 'm2' &&
+                                                        origTeam &&
+                                                        origActive &&
+                                                        origRtm > 0 && (
+                                                            <span className="rounded-sm bg-[#f5c542]/20 px-2 py-0.5 font-mono text-[10px] font-black text-[#f5c542]">
+                                                                {origTeam} RTM ({origRtm})
+                                                            </span>
+                                                        )}
+                                                </div>
+
+                                                {nameParts.first && (
+                                                    <div className="mt-0.5 text-lg leading-tight font-semibold italic text-slate-200">
+                                                        {nameParts.first}
+                                                    </div>
+                                                )}
+                                                <h2 className="font-broadcast text-5xl leading-[0.9] font-bold italic text-white sm:text-6xl">
+                                                    {nameParts.last}
+                                                </h2>
+                                                <div className="mt-1.5 h-0.5 w-24 bg-[#00b8ff]" />
+
+                                                {/* YELLOW SLANTED ROLE TAG + OVERSEAS ICON */}
+                                                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                                                    <span className="ipl-skew-right bg-[#f5c542] px-3 py-0.5 font-mono text-[11px] font-black tracking-wide text-[#041024] uppercase">
+                                                        {player.role}
                                                     </span>
-                                                    <span className="tabular-nums text-emerald-400">
-                                                        {formatCr(b.amount)}
+                                                    {isPlayerOs && (
+                                                        <span
+                                                            className="inline-flex items-center gap-1 font-mono text-xs font-bold text-slate-200"
+                                                            title="Overseas Player"
+                                                        >
+                                                            <Plane className="h-4 w-4 text-white" />
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <div className="mt-3 space-y-1.5 text-xs text-slate-200">
+                                                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
+                                                    <span>
+                                                        BASE:{' '}
+                                                        <b className="tabular-nums text-white">
+                                                            {formatCr(baseVal)}
+                                                        </b>
+                                                    </span>
+                                                    <span>|</span>
+                                                    <span>
+                                                        PREV:{' '}
+                                                        <b className="text-[#00b8ff]">
+                                                            {origTeam || 'OPEN POOL'}
+                                                        </b>
                                                     </span>
                                                 </div>
-                                            ))}
+
+                                                <div className="flex flex-wrap items-center gap-2.5 pt-0.5 font-mono text-xs font-black tracking-wider text-white uppercase">
+                                                    <span className="rounded-sm border border-[#3898ff]/50 bg-[#082252] px-2 py-0.5 text-[10px] text-[#00b8ff]">
+                                                        {getCountryCode(player.country)}
+                                                    </span>
+                                                    <span>{player.country}</span>
+                                                </div>
+                                            </div>
                                         </div>
-                                    )}
-                                </div>
-                            </div>
 
-                            {/* RIGHT: BID PODIUM & 60 FPS LED HAMMER CLOCK (5 COLS) */}
-                            <div className="flex flex-col justify-between space-y-3 rounded-sm border border-white/10 bg-black/40 p-3.5 lg:col-span-5">
-                                <div className="flex items-start justify-between gap-2">
-                                    <div>
-                                        <div className="font-mono text-[10px] font-black tracking-widest text-[var(--text-muted)] uppercase">
-                                            {room.bidder ? 'CURRENT BID' : 'OPENING BASE'}
+                                        {/* RIGHT: RATING (OVR) / BAT / BOWL BOX */}
+                                        <div className="flex shrink-0 flex-row items-center justify-around rounded-sm border border-[#3898ff]/45 bg-[#051029]/90 px-4 py-3 text-center sm:w-36 sm:flex-col sm:justify-center">
+                                            <div>
+                                                <div className="font-mono text-[10px] font-black tracking-wider text-[#f5c542]">
+                                                    RATING (OVR)
+                                                </div>
+                                                <div className="font-broadcast tabular-nums text-6xl leading-none font-bold text-white">
+                                                    {ratings.ovr}
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-2 gap-3 border-l border-white/10 pl-4 sm:mt-3 sm:w-full sm:border-t sm:border-l-0 sm:pt-2.5 sm:pl-0">
+                                                <div>
+                                                    <div className="font-mono text-[8px] font-bold text-slate-400">
+                                                        BAT (OVR)
+                                                    </div>
+                                                    <div className="font-broadcast tabular-nums text-3xl leading-none font-bold text-[#f5c542]">
+                                                        {ratings.bat}
+                                                    </div>
+                                                </div>
+                                                <div>
+                                                    <div className="font-mono text-[8px] font-bold text-slate-400">
+                                                        BOWL (OVR)
+                                                    </div>
+                                                    <div className="font-broadcast tabular-nums text-3xl leading-none font-bold text-[#f5c542]">
+                                                        {ratings.bowl}
+                                                    </div>
+                                                </div>
+                                            </div>
                                         </div>
-                                        <motion.div
-                                            key={`${room.bidder}_${curVal}`}
-                                            initial={{ scale: 1.12 }}
-                                            animate={{ scale: 1 }}
-                                            transition={{
-                                                type: 'spring',
-                                                stiffness: 440,
-                                                damping: 22,
-                                            }}
-                                            className="font-broadcast tabular-nums text-5xl leading-none font-bold text-emerald-400 sm:text-6xl"
-                                        >
-                                            {formatCr(curVal)}
-                                        </motion.div>
                                     </div>
+                                </motion.div>
+                            </AnimatePresence>
 
-                                    <div
-                                        ref={timerBoxRef}
-                                        className="inline-flex min-w-[84px] flex-col items-center justify-center rounded-sm border border-amber-400/70 bg-slate-950/90 px-2.5 py-1.5 text-white tabular-nums"
-                                    >
-                                        <span className="font-mono text-[9px] font-black tracking-widest text-slate-400">
-                                            {room.rtm_on ? 'RTM' : 'HAMMER'}
-                                        </span>
-                                        <span
-                                            ref={timerTextRef}
-                                            className="font-broadcast text-3xl leading-none font-bold text-amber-300"
-                                        >
-                                            {(room.bid_sec || 8).toFixed(1)}s
-                                        </span>
-                                    </div>
-                                </div>
+                            {/* 2. CURRENT BID & 60 FPS CYAN TIMER BAR */}
+                            <div className="ipl-panel-accent overflow-hidden">
+                                <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+                                    <div className="flex items-center gap-4">
+                                        {room.bidder ? (
+                                            <TeamShield team={room.bidder} size="lg" />
+                                        ) : (
+                                            <span className="flex h-12 w-12 items-center justify-center rounded-sm border border-[#3898ff]/40 bg-[#061533] text-[#f5c542]">
+                                                <Gavel className="h-6 w-6" />
+                                            </span>
+                                        )}
 
-                                {/* LEADING FRANCHISE BANNER */}
-                                <div className="flex items-center justify-between rounded-sm border border-white/10 bg-white/[0.03] px-3 py-2">
-                                    {room.bidder ? (
-                                        <div className="flex items-center gap-2">
-                                            <span
-                                                className="rounded-sm px-2.5 py-0.5 font-mono text-xs font-black text-white"
-                                                style={{ backgroundColor: leadingCol }}
+                                        <div>
+                                            <div className="font-mono text-[10px] font-black tracking-widest text-[var(--text-muted)] uppercase">
+                                                {room.bidder ? 'CURRENT BID' : 'OPENING BASE PRICE'}
+                                            </div>
+                                            <motion.div
+                                                key={`${room.bidder}_${curVal}`}
+                                                initial={{ scale: 1.08 }}
+                                                animate={{ scale: 1 }}
+                                                className="font-broadcast tabular-nums text-5xl leading-none font-bold text-[#f5c542] sm:text-6xl"
                                             >
-                                                {room.bidder}
-                                            </span>
-                                            <span className="text-xs font-bold text-white">
-                                                {isLeading
-                                                    ? 'YOUR TABLE LEADS'
-                                                    : `${TEAM_NAMES[room.bidder]}`}
+                                                {curVal.toFixed(2)} Cr
+                                            </motion.div>
+                                            <div className="font-mono text-xs font-bold text-slate-200">
+                                                {room.bidder
+                                                    ? `Leading: ${room.bidder}${isLeading ? ' (YOU)' : ''
+                                                    }`
+                                                    : 'Awaiting Opening Paddle'}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div ref={timerBoxRef} className="text-right">
+                                        <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-black tracking-widest text-[var(--text-muted)] uppercase">
+                                            <Clock className="h-3.5 w-3.5 text-[#00b8ff]" />
+                                            {room.rtm_on ? 'RTM TIME' : 'TIME LEFT'}
+                                        </div>
+                                        <div className="font-broadcast tabular-nums text-5xl leading-none font-bold text-[#00b8ff] sm:text-6xl">
+                                            <span ref={timerTextRef}>
+                                                {(room.bid_sec || 8).toFixed(1)} s
                                             </span>
                                         </div>
-                                    ) : (
-                                        <span className="font-mono text-[11px] font-bold text-amber-300 uppercase">
-                                            NO PADDLE RAISED
-                                        </span>
-                                    )}
-                                    {room.bidder && isTeamAi(room.bidder) && (
-                                        <span className="inline-flex items-center gap-1 rounded-sm bg-cyan-500/20 px-1.5 py-0.5 font-mono text-[9px] font-black text-cyan-300">
-                                            <Bot className="h-2.5 w-2.5" />
-                                            AI
-                                        </span>
-                                    )}
+                                    </div>
                                 </div>
 
-                                {/* 60 FPS COUNTDOWN BAR */}
-                                <div className="h-1.5 w-full overflow-hidden rounded-sm bg-white/10">
+                                <div className="h-1.5 w-full bg-[#030b1c]">
                                     <div
                                         ref={progressBarRef}
-                                        className="h-full w-full bg-gradient-to-r from-emerald-400 via-amber-400 to-cyan-400 will-change-[width]"
+                                        className="h-full w-full bg-gradient-to-r from-[#00b8ff] via-[#38bdf8] to-[#f5c542] will-change-[width]"
                                     />
                                 </div>
-
-                                {/* YOUR FRANCHISE PURSE STRIP */}
-                                {myTeam && myCounts && (
-                                    <div className="grid grid-cols-2 gap-1.5 font-mono text-[10px]">
-                                        <div className="rounded-sm border border-white/10 bg-black/50 px-2.5 py-1.5">
-                                            <div className="text-[9px] text-[var(--text-muted)]">
-                                                {myTeam} PURSE
-                                            </div>
-                                            <div className="tabular-nums font-black text-emerald-400">
-                                                {formatCr(myPurse)}
-                                            </div>
-                                        </div>
-                                        <div className="rounded-sm border border-white/10 bg-black/50 px-2.5 py-1.5">
-                                            <div className="text-[9px] text-[var(--text-muted)]">
-                                                SAFE MAX · SQ
-                                            </div>
-                                            <div className="tabular-nums font-black text-slate-200">
-                                                {formatCr(mySafeBid)} · {myCounts.total}/25
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
                             </div>
-                        </div>
 
-                        <RtmSheet room={room} />
-                    </div>
-                </motion.div>
-            </AnimatePresence>
+                            <RtmSheet room={room} />
 
-            {/* 10-FRANCHISE OWNERS' TABLE STRIP */}
-            <div className="space-y-2">
-                <div className="flex items-center justify-between px-1">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-black tracking-widest text-slate-300 uppercase">
-                        <Radio className="h-3.5 w-3.5 text-cyan-400" />
-                        OWNERS&apos; TABLE TELEMETRY — TAP TO AUDIT SQUAD
-                    </span>
-                    <span className="font-mono tabular-nums text-[10px] text-slate-400">
-                        {soldTotal} SOLD
-                    </span>
-                </div>
-
-                <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-                    {TEAMS.map((t) => {
-                        const purse = getTeamPurse(t);
-                        const counts = getTeamCounts(roomPlayers, playersMap, t, retention);
-                        const rtm = getTeamRtm(roomTeams, t, retention, activePlan);
-                        const isAi = isTeamAi(t);
-                        const isMine = myTeam === t;
-                        const isLead = room.bidder === t;
-                        const isSelected = inspectTeam === t;
-
-                        return (
-                            <button
-                                key={t}
-                                type="button"
-                                onClick={() => setInspectTeam((cur) => (cur === t ? null : t))}
-                                style={{
-                                    borderTop: `3px solid ${TEAM_COLORS[t]}`,
-                                    boxShadow: isLead
-                                        ? `0 0 18px -4px ${TEAM_COLORS[t]}`
-                                        : undefined,
-                                }}
-                                className={`hud-panel min-w-[116px] shrink-0 p-2.5 text-left transition ${isSelected
-                                        ? 'border-cyan-400 ring-1 ring-cyan-400/50'
-                                        : isLead
-                                            ? 'border-amber-400'
-                                            : 'hover:border-white/25'
-                                    }`}
-                            >
-                                <div className="flex items-center justify-between">
-                                    <span className="flex items-center gap-1 font-mono text-xs font-black text-white">
-                                        {isMine ? (
-                                            <Crown className="h-3 w-3 text-amber-400" />
-                                        ) : isAi ? (
-                                            <Bot className="h-3 w-3 text-cyan-400" />
-                                        ) : (
-                                            <Shield className="h-3 w-3 text-slate-400" />
-                                        )}
-                                        {t}
+                            {/* 3. BID HISTORY PANEL (2-COLUMN TAPE) */}
+                            <div className="ipl-panel overflow-hidden">
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 bg-[#07193c] pr-3">
+                                    <span className="ipl-skew-right bg-[#f5c542] px-4 py-1 font-mono text-[11px] font-black tracking-wider text-[#041024] uppercase">
+                                        BID HISTORY
                                     </span>
-                                    {isLead && (
-                                        <span className="h-2 w-2 rounded-full bg-amber-400" />
+                                    <span className="font-mono tabular-nums text-[10px] text-[var(--text-muted)]">
+                                        Lot {Math.min(completedLotsCount + 1, totalPoolCount)} of{' '}
+                                        {totalPoolCount || 250} • {remainingLotsCount} remaining •
+                                        Set {setOrder}
+                                    </span>
+                                </div>
+
+                                <div className="p-3">
+                                    {lotBids.length === 0 ? (
+                                        <div className="font-mono text-xs text-[var(--text-muted)]">
+                                            No bids placed on this lot yet. Base price is{' '}
+                                            {formatCr(baseVal)}.
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+                                            {lotBids
+                                                .slice(0, 6)
+                                                .reverse()
+                                                .map((b, idx, arr) => {
+                                                    const isLatest = idx === arr.length - 1;
+                                                    return (
+                                                        <div
+                                                            key={`${b.team}-${b.amount}-${b.ts}-${idx}`}
+                                                            className={`rounded-sm px-2.5 py-1 font-mono tabular-nums text-xs ${isLatest
+                                                                    ? 'bg-[#3f3414]/90 font-black text-[#f5c542] ring-1 ring-[#f5c542]/45'
+                                                                    : 'text-slate-200'
+                                                                }`}
+                                                        >
+                                                            {b.team} bid {b.amount.toFixed(2)} Cr
+                                                        </div>
+                                                    );
+                                                })}
+                                        </div>
                                     )}
                                 </div>
-                                <div className="mt-1 font-mono tabular-nums text-xs font-black text-emerald-400">
-                                    {formatCr(purse)}
-                                </div>
-                                <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
-                                    SQ {counts.total}/25 · OS {counts.os}/8
-                                </div>
-                                {room.mode === 'm2' && (
-                                    <div className="mt-0.5 font-mono text-[9px] font-bold text-amber-300">
-                                        RTM {rtm}
-                                    </div>
-                                )}
-                            </button>
-                        );
-                    })}
-                </div>
-            </div>
-
-            {/* LIVE FRANCHISE SQUAD INSPECTOR */}
-            {inspectTeam && (
-                <div className="hud-panel-gold hud-chamfer p-3.5">
-                    <div className="mb-2.5 flex items-center justify-between border-b border-white/10 pb-2">
-                        <div className="flex items-center gap-2">
-                            <span
-                                className="rounded-sm px-2 py-0.5 font-mono text-xs font-black text-white"
-                                style={{ backgroundColor: TEAM_COLORS[inspectTeam] }}
-                            >
-                                {inspectTeam}
-                            </span>
-                            <span className="text-xs font-black tracking-wide text-white uppercase">
-                                {TEAM_NAMES[inspectTeam]} — Live Roster ({inspectedSquad.length}/25)
-                            </span>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={() => setInspectTeam(null)}
-                            className="rounded-sm border border-white/15 bg-black/50 p-1 text-slate-300 hover:text-white"
-                        >
-                            <X className="h-4 w-4" />
-                        </button>
-                    </div>
-
-                    {inspectedSquad.length === 0 ? (
-                        <div className="flex items-center gap-2 font-mono text-xs text-slate-400">
-                            <Users className="h-4 w-4" />
-                            No players signed or retained by {inspectTeam} yet. Purse:{' '}
-                            {formatCr(getTeamPurse(inspectTeam))}.
-                        </div>
-                    ) : (
-                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                            {inspectedSquad.map((item) => (
-                                <div
-                                    key={`${inspectTeam}-${item.pid}`}
-                                    className="flex items-center justify-between rounded-sm border border-white/10 bg-black/45 px-3 py-2 text-xs"
-                                >
-                                    <div className="min-w-0">
-                                        <div className="flex items-center gap-1.5">
-                                            <span className="truncate font-bold text-white">
-                                                {item.player?.name || `Player #${item.pid}`}
-                                            </span>
-                                            {(item.is_retained || item.status === 'retained') && (
-                                                <span className="rounded-sm bg-cyan-500/20 px-1 py-0.5 font-mono text-[8px] font-black text-cyan-300">
-                                                    RET
-                                                </span>
-                                            )}
-                                        </div>
-                                        <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                                            {item.player?.role || 'Player'} ·{' '}
-                                            {item.player?.country || 'India'}
-                                        </div>
-                                    </div>
-                                    <span className="ml-2 shrink-0 font-mono tabular-nums font-black text-emerald-400">
-                                        {formatCr(item.price)}
-                                    </span>
-                                </div>
-                            ))}
-                        </div>
+                            </div>
+                        </>
                     )}
                 </div>
-            )}
+
+                {/* RIGHT SIDEBAR: ALL 10 FRANCHISES TABLE (4 COLS) */}
+                <aside className="ipl-panel-accent flex flex-col overflow-hidden lg:col-span-4">
+                    <div className="grid grid-cols-12 border-b border-[#3898ff]/35 bg-[#07193c] px-3 py-2.5 font-mono text-[10px] font-black tracking-wider uppercase">
+                        <span className="col-span-5 text-white">FRANCHISES</span>
+                        <span className="col-span-3 text-right text-[#f5c542]">PURSE</span>
+                        <span className="col-span-2 text-right text-[#f5c542]">SQUAD</span>
+                        <span className="col-span-2 text-right text-[#f5c542]">OS</span>
+                    </div>
+
+                    <div className="divide-y divide-[#3898ff]/15">
+                        {TEAMS.map((t) => {
+                            const purse = getTeamPurse(t);
+                            const counts = getTeamCounts(roomPlayers, playersMap, t, retention);
+                            const isLead = room.bidder === t;
+                            const isMine = myTeam === t;
+
+                            return (
+                                <button
+                                    key={t}
+                                    type="button"
+                                    onClick={() =>
+                                        setFranchiseModal({ open: true, team: t, mode: 'overview' })
+                                    }
+                                    className={`relative grid w-full grid-cols-12 items-center px-3 py-2 text-left transition ${isLead
+                                            ? 'bg-[#12453b]/90 ring-1 ring-inset ring-emerald-400/60'
+                                            : isMine
+                                                ? 'bg-[#0b2759]/80 hover:bg-[#0f3473]'
+                                                : 'hover:bg-[#0b214a]/75'
+                                        }`}
+                                >
+                                    {isMine && (
+                                        <span className="absolute top-1 bottom-1 left-0.5 w-1 rounded-full bg-[#f5c542]" />
+                                    )}
+                                    <div className="col-span-5 flex items-center gap-2">
+                                        <TeamShield team={t} size="sm" />
+                                        <span className="font-mono text-xs font-black text-white">
+                                            {t}
+                                        </span>
+                                    </div>
+                                    <span className="col-span-3 text-right font-mono tabular-nums text-xs font-black text-[#f5c542]">
+                                        {purse.toFixed(2)} Cr
+                                    </span>
+                                    <span className="col-span-2 text-right font-mono tabular-nums text-xs font-bold text-white">
+                                        {counts.total}
+                                    </span>
+                                    <span className="col-span-2 text-right font-mono tabular-nums text-xs font-bold text-slate-300">
+                                        {counts.os}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={() =>
+                            setFranchiseModal({
+                                open: true,
+                                team: myTeam || 'CSK',
+                                mode: 'overview',
+                            })
+                        }
+                        className="mt-auto border-t border-[#3898ff]/30 bg-[#061533] py-2 font-mono text-[10px] font-black tracking-wider text-[#00b8ff] uppercase hover:bg-[#0c2659]"
+                    >
+                        CLICK ANY FRANCHISE FOR FULL OVERVIEW &amp; SQUAD
+                    </button>
+                </aside>
+            </div>
 
             {/* URGENT FLOATING RTM SPOTLIGHT BAR */}
             {myRtmTurn && (
-                <div className="fixed right-2.5 bottom-20 left-2.5 z-40 mx-auto flex max-w-[680px] items-center justify-between gap-2 rounded-sm border border-amber-300 bg-gradient-to-r from-amber-400 to-orange-500 px-4 py-2.5 text-slate-950 shadow-2xl">
+                <div className="fixed right-2.5 bottom-20 left-2.5 z-40 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-sm border border-[#fde68a] bg-gradient-to-r from-[#f5c542] to-orange-500 px-4 py-2.5 text-[#041024] shadow-2xl">
                     <span className="flex items-center gap-1.5 font-mono text-xs font-black uppercase">
                         <Zap className="h-4 w-4 shrink-0" />
                         {Number(room.rtm_stage || 1) === 1
@@ -1227,16 +1279,16 @@ export function LiveStage() {
                 </div>
             )}
 
-            {/* FIXED BOTTOM BROADCAST BID DOCK */}
-            <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-amber-400/35 bg-[#040812]/95 px-2.5 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
-                <div className="mx-auto flex max-w-[760px] items-center gap-2">
+            {/* FIXED BOTTOM BROADCAST COMMAND BAR */}
+            <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+                <div className="mx-auto flex max-w-6xl items-center gap-2">
                     <button
                         type="button"
                         disabled={btnDisabled}
                         onClick={() => void placeBid()}
-                        className="paddle-btn flex flex-1 items-center justify-center gap-2 py-3.5 text-sm sm:text-base"
+                        className="paddle-btn flex flex-1 items-center justify-center gap-2 py-3 text-sm sm:text-base"
                     >
-                        <Gavel className="h-5 w-5" />
+                        <Gavel className="h-4 w-4" />
                         {btnLabel}
                     </button>
 
@@ -1245,23 +1297,70 @@ export function LiveStage() {
                             type="button"
                             disabled={jumpDisabled}
                             onClick={() => void placeBid(jumpOneBid)}
-                            className="hud-btn-secondary hidden px-3.5 py-3.5 font-mono text-xs sm:inline-flex"
-                            title={`Jump bid directly to ${formatCr(jumpOneBid)}`}
+                            className="hud-btn-secondary hidden px-3.5 py-3 font-mono text-xs sm:inline-flex"
                         >
-                            +1 CR ({formatCr(jumpOneBid)})
+                            +1 CR ({jumpOneBid.toFixed(2)})
+                        </button>
+                    )}
+
+                    {isHost() && room.status !== 'lobby' && (
+                        <button
+                            type="button"
+                            disabled={skippingSet}
+                            onClick={async () => {
+                                setSkippingSet(true);
+                                try {
+                                    audio.click();
+                                    await skipSet();
+                                } finally {
+                                    setSkippingSet(false);
+                                }
+                            }}
+                            title="Skip all remaining players in this set and move to the next set"
+                            className="hud-btn-secondary inline-flex items-center gap-1.5 border-[#f5c542]/50 px-3.5 py-3 font-mono text-xs text-[#f5c542]"
+                        >
+                            <FastForward className="h-4 w-4" />
+                            <span className="hidden sm:inline">
+                                {skippingSet ? 'SKIPPING...' : 'SKIP SET'}
+                            </span>
                         </button>
                     )}
 
                     <button
                         type="button"
                         onClick={() => setModalOpen(true, 'up')}
-                        className="hud-btn-secondary inline-flex items-center gap-1.5 px-4 py-3.5 text-xs"
+                        className="hud-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-3 text-xs"
                     >
-                        <List className="h-4 w-4 text-amber-400" />
-                        POOL
+                        <List className="h-4 w-4 text-[#00b8ff]" />
+                        <span className="hidden sm:inline">UPCOMING</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() =>
+                            setFranchiseModal({
+                                open: true,
+                                team: myTeam || 'CSK',
+                                mode: 'overview',
+                            })
+                        }
+                        className="hud-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-3 text-xs"
+                    >
+                        <Users className="h-4 w-4 text-[#f5c542]" />
+                        <span className="hidden sm:inline">FRANCHISES</span>
                     </button>
                 </div>
             </div>
+
+            {franchiseModal.open && (
+                <FranchiseOverviewModal
+                    franchises={franchiseOverviewList}
+                    myTeam={myTeam}
+                    initialTeam={franchiseModal.team}
+                    initialMode={franchiseModal.mode}
+                    onClose={() => setFranchiseModal((s) => ({ ...s, open: false }))}
+                />
+            )}
         </div>
     );
 }

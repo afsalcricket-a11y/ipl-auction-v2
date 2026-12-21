@@ -66,6 +66,13 @@ const PLAN_SLABS: Partial<Record<RetentionPlanKey, number[]>> = {
 
 const THEMES = ['dark', 'cyber', 'light', 'jersey'];
 
+export function normalizePlayerName(name?: string | null): string {
+    return String(name ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ');
+}
+
 function applyThemeToDom(theme: string) {
     try {
         if (typeof document !== 'undefined') {
@@ -210,14 +217,18 @@ export function getSquad(
     if (!team) return [];
 
     const seen = new Set<string>();
+    const seenNames = new Set<string>();
     const out: (RoomPlayer & { player?: Player; pid: any; price: number })[] = [];
 
     for (const rp of roomPlayers) {
         if (rp.team === team && (rp.status === 'sold' || rp.status === 'retained' || rp.is_retained)) {
             const pid = rp.pid ?? rp.player_id;
             const key = String(pid ?? '');
-            if (!key || seen.has(key)) continue;
+            const pl = pMap[key];
+            const nKey = normalizePlayerName(pl?.name);
+            if (!key || seen.has(key) || (nKey && seenNames.has(nKey))) continue;
             seen.add(key);
+            if (nKey) seenNames.add(nKey);
             const price = Number((rp.price ?? rp.sold_price) ?? 0);
             out.push({
                 ...rp,
@@ -225,7 +236,7 @@ export function getSquad(
                 player_id: key,
                 price,
                 sold_price: price,
-                player: pMap[key],
+                player: pl,
             });
         }
     }
@@ -233,8 +244,11 @@ export function getSquad(
     for (const ret of retention) {
         if (ret.team === team) {
             const key = String(ret.pid);
-            if (!key || seen.has(key)) continue;
+            const pl = pMap[key];
+            const nKey = normalizePlayerName(pl?.name);
+            if (!key || seen.has(key) || (nKey && seenNames.has(nKey))) continue;
             seen.add(key);
+            if (nKey) seenNames.add(nKey);
             const price = Number(((ret as any).cost ?? (ret as any).price) ?? 0);
             out.push({
                 room_code: (ret as any).room_code ?? '',
@@ -245,7 +259,7 @@ export function getSquad(
                 price,
                 status: 'retained',
                 is_retained: true,
-                player: pMap[key],
+                player: pl,
             });
         }
     }
@@ -284,14 +298,18 @@ export function getTeamCounts(
         spin: 0,
     };
     const seen = new Set<string>();
+    const seenNames = new Set<string>();
 
     const addPlayer = (pid: number | string) => {
         const key = String(pid);
         if (!key || seen.has(key)) return;
+        const p = playersMap[key];
+        const nKey = normalizePlayerName(p?.name);
+        if (nKey && seenNames.has(nKey)) return;
         seen.add(key);
+        if (nKey) seenNames.add(nKey);
         counts.total++;
         counts.n++;
-        const p = playersMap[key];
         if (!p) {
             counts.indian++;
             return;
@@ -423,6 +441,58 @@ export function rateTeam(
     };
 }
 
+// Check whether a player (by ID or matching name) is blocked from being retained
+export function getRetentionBlockReason(params: {
+    pid: number | string;
+    myTeam: TeamCode;
+    room: Room | null;
+    roomPlayers: RoomPlayer[];
+    playersMap: Record<string, Player>;
+    retention: RetentionRow[];
+}): string | null {
+    const { pid, myTeam, room, roomPlayers, playersMap, retention } = params;
+    const pidStr = String(pid);
+    const targetPlayer = playersMap[pidStr];
+    const targetName = normalizePlayerName(targetPlayer?.name);
+
+    const matchesTarget = (candPid: number | string | null | undefined): boolean => {
+        const key = String(candPid ?? '');
+        if (!key) return false;
+        if (key === pidStr) return true;
+        if (!targetName) return false;
+        const candName = normalizePlayerName(playersMap[key]?.name);
+        return Boolean(candName && candName === targetName);
+    };
+
+    if (room?.cur && matchesTarget(room.cur)) {
+        return 'ON BLOCK';
+    }
+
+    for (const rp of roomPlayers) {
+        if (!matchesTarget(rp.pid ?? rp.player_id)) continue;
+        if (rp.status === 'sold') {
+            return `SOLD · ${rp.team || 'SOLD'}`;
+        }
+        if (rp.status === 'live') {
+            return 'ON BLOCK';
+        }
+        if (rp.status === 'unsold') {
+            return 'ALREADY AUCTIONED';
+        }
+        if ((rp.is_retained || rp.status === 'retained' || Boolean(rp.team)) && rp.team && rp.team !== myTeam) {
+            return `RETAINED · ${rp.team}`;
+        }
+    }
+
+    for (const ret of retention) {
+        if (matchesTarget(ret.pid) && ret.team !== myTeam) {
+            return `RETAINED · ${ret.team}`;
+        }
+    }
+
+    return null;
+}
+
 // ==================== INTERNAL UTILITIES ====================
 function getOrCreateUid(): string {
     try {
@@ -499,7 +569,7 @@ function normalizePlayer(raw: any, idx = 0): Player {
     return {
         ...raw,
         id: raw.id,
-        name: raw.name ?? 'Unknown Player',
+        name: String(raw.name ?? 'Unknown Player').trim(),
         role: raw.role ?? 'BAT',
         country: raw.country ?? 'India',
         is_overseas:
@@ -560,15 +630,25 @@ function normalizeRoom(raw: any): Room {
     };
 }
 
+// Strict deduplication by BOTH pid AND player name so retained, sold, unsold, or duplicate players NEVER repeat
 function getUniquePendingPlayers(
     roomPlayers: RoomPlayer[],
+    playersMap: Record<string, Player> = {},
     retention: RetentionRow[] = []
 ): RoomPlayer[] {
     const blockedPids = new Set<string>();
+    const blockedNames = new Set<string>();
+
+    const markBlocked = (pidRaw: number | string | null | undefined) => {
+        const key = String(pidRaw ?? '');
+        if (!key) return;
+        blockedPids.add(key);
+        const nKey = normalizePlayerName(playersMap[key]?.name);
+        if (nKey) blockedNames.add(nKey);
+    };
 
     for (const ret of retention) {
-        const key = String(ret.pid ?? '');
-        if (key) blockedPids.add(key);
+        markBlocked(ret.pid);
     }
 
     for (const rp of roomPlayers) {
@@ -582,16 +662,24 @@ function getUniquePendingPlayers(
             rp.status === 'unsold' ||
             rp.status === 'live'
         ) {
-            blockedPids.add(key);
+            markBlocked(key);
         }
     }
 
-    const seenPending = new Set<string>();
+    const seenPendingPids = new Set<string>();
+    const seenPendingNames = new Set<string>();
     return [...roomPlayers].filter((rp) => {
         const key = String((rp.pid ?? rp.player_id) ?? '');
-        if (!key || blockedPids.has(key) || seenPending.has(key)) return false;
+        if (!key || blockedPids.has(key) || seenPendingPids.has(key)) return false;
         if (rp.status !== 'upcoming' && rp.status !== 'pending') return false;
-        seenPending.add(key);
+
+        const nKey = normalizePlayerName(playersMap[key]?.name);
+        if (nKey && (blockedNames.has(nKey) || seenPendingNames.has(nKey))) {
+            return false;
+        }
+
+        seenPendingPids.add(key);
+        if (nKey) seenPendingNames.add(nKey);
         return true;
     });
 }
@@ -609,7 +697,7 @@ function pickRandomNextPlayerFromActiveSet(
     playersMap: Record<string, Player>,
     retention: RetentionRow[] = []
 ): RoomPlayer | null {
-    const pending = getUniquePendingPlayers(roomPlayers, retention);
+    const pending = getUniquePendingPlayers(roomPlayers, playersMap, retention);
     if (!pending.length) return null;
 
     let activeSet = Number.POSITIVE_INFINITY;
@@ -630,24 +718,29 @@ function countRemainingInSet(
     excludePid: string,
     retention: RetentionRow[] = []
 ): number {
-    return getUniquePendingPlayers(roomPlayers, retention).filter((rp) => {
+    const excludeName = normalizePlayerName(playersMap[excludePid]?.name);
+    return getUniquePendingPlayers(roomPlayers, playersMap, retention).filter((rp) => {
         const key = String((rp.pid ?? rp.player_id) ?? '');
-        return key !== excludePid && getRoomPlayerSetNum(rp, playersMap) === setNum;
+        const nKey = normalizePlayerName(playersMap[key]?.name);
+        if (key === excludePid || (excludeName && nKey === excludeName)) return false;
+        return getRoomPlayerSetNum(rp, playersMap) === setNum;
     }).length;
 }
 
+// Update ALL matching room_players rows for a player (prevents stray duplicate rows from staying pending)
 async function updateRoomPlayerRow(
     roomCode: string,
     roomPlayers: RoomPlayer[],
     pidStr: string,
     payload: Record<string, unknown>
 ) {
-    const existingRow = roomPlayers.find(
-        (rp) => String(rp.pid) === pidStr || String(rp.player_id) === pidStr
-    );
+    const matchingIds = roomPlayers
+        .filter((rp) => (String(rp.pid) === pidStr || String(rp.player_id) === pidStr) && rp.id)
+        .map((rp) => rp.id);
+
     const q = supabase.from('room_players').update(payload).eq('room_code', roomCode);
-    if (existingRow?.id) {
-        return q.eq('id', existingRow.id);
+    if (matchingIds.length > 0) {
+        return q.in('id', matchingIds);
     }
     return q.eq('player_id', pidStr);
 }
@@ -825,6 +918,7 @@ export interface AuctionStore {
     pauseAuction: () => Promise<void>;
     resumeAuction: () => Promise<void>;
     skipPlayer: () => Promise<void>;
+    skipSet: () => Promise<void>;
     nextPlayer: () => Promise<void>;
     sellNow: () => Promise<void>;
     markUnsold: () => Promise<void>;
@@ -868,25 +962,52 @@ let tickingAuction = false;
 let refreshSeq = 0;
 let activeRoomGuard = '';
 
-async function loadNormalizedCatalog(): Promise<Player[]> {
+// Deduplicate catalog by both ID and normalized player name (keep every ID mapped in playersMap for legacy rooms)
+async function loadNormalizedCatalog(): Promise<{
+    uniquePlayers: Player[];
+    fullMap: Record<string, Player>;
+}> {
     const tableCandidates = ['players', 'ipl_players', 'player_pool'];
     for (const tbl of tableCandidates) {
         try {
             const { data, error } = await supabase.from(tbl).select('*').range(0, 999);
             if (!error && Array.isArray(data) && data.length > 0) {
-                return data
+                const normalized = data
                     .map((row, i) => normalizePlayer(row, i))
                     .sort(
                         (a, b) =>
                             resolveSetNumber(a) - resolveSetNumber(b) ||
-                            resolveBasePriceCr(b) - resolveBasePriceCr(a)
+                            resolveBasePriceCr(b) - resolveBasePriceCr(a) ||
+                            Number(b.rating ?? 0) - Number(a.rating ?? 0)
                     );
+
+                const fullMap: Record<string, Player> = {};
+                const seenIds = new Set<string>();
+                const seenNames = new Set<string>();
+                const uniquePlayers: Player[] = [];
+
+                for (const p of normalized) {
+                    fullMap[String(p.id)] = p;
+                    const idKey = String(p.id);
+                    const nameKey = normalizePlayerName(p.name);
+                    if (seenIds.has(idKey) || (nameKey && seenNames.has(nameKey))) {
+                        continue;
+                    }
+                    seenIds.add(idKey);
+                    if (nameKey) seenNames.add(nameKey);
+                    uniquePlayers.push(p);
+                }
+
+                return { uniquePlayers, fullMap };
             }
         } catch {
             // try next table name
         }
     }
-    return DEFAULT_FALLBACK_PLAYERS;
+
+    const fallbackMap: Record<string, Player> = {};
+    for (const p of DEFAULT_FALLBACK_PLAYERS) fallbackMap[String(p.id)] = p;
+    return { uniquePlayers: DEFAULT_FALLBACK_PLAYERS, fullMap: fallbackMap };
 }
 
 export const useAuctionStore = create<AuctionStore>((set, get) => ({
@@ -1103,12 +1224,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
     init: async () => {
         set({ booting: true, bootStep: 'Loading player pool...' });
         try {
-            const normalized = await loadNormalizedCatalog();
-            const map: Record<string, Player> = {};
-            for (const p of normalized) {
-                map[String(p.id)] = p;
-            }
-            set({ players: normalized, allPlayers: normalized, playersMap: map });
+            const { uniquePlayers, fullMap } = await loadNormalizedCatalog();
+            set({ players: uniquePlayers, allPlayers: uniquePlayers, playersMap: fullMap });
 
             set({ bootStep: 'Syncing server clock...' });
             await get().syncServerTime();
@@ -1181,12 +1298,9 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 supabase.from('room_ret_lock').select('*').eq('room_code', targetCode),
             ]);
 
-        // Discard stale out-of-order responses so the UI never flickers back to an older player
         if (activeRoomGuard !== targetCode || seq < refreshSeq) return;
 
-        if (roomRes.error) {
-            return;
-        }
+        if (roomRes.error) return;
         if (!roomRes.data) {
             activeRoomGuard = '';
             set({ room: null, code: '' });
@@ -1205,7 +1319,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             ts: c.ts ?? c.created_at,
         })) as ChatMessage[];
 
-        // Lock displayed opening price to the active player's resolved base price until first bid
         if (normRoom.cur && !normRoom.bidder) {
             const curPl = get().playersMap[String(normRoom.cur)];
             if (curPl) {
@@ -1215,7 +1328,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             }
         }
 
-        // Maintain live bidding tape per active lot
         let nextLotBids = prevLotBids;
         if (String(normRoom.cur ?? '') !== String(prevRoom?.cur ?? '')) {
             nextLotBids =
@@ -1356,7 +1468,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             )
             .subscribe();
 
-        // Sequential poll: always finish refreshRoom() before evaluating tickAuction()
         pollTimer = setInterval(() => {
             if (activeRoomGuard !== cleanCode || advancingLot || pollInFlight) return;
             pollInFlight = true;
@@ -1443,18 +1554,20 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
             let catalog = get().players;
             if (!catalog.length) {
-                catalog = await loadNormalizedCatalog();
-                const map: Record<string, Player> = {};
-                for (const p of catalog) map[String(p.id)] = p;
-                set({ players: catalog, allPlayers: catalog, playersMap: map });
+                const { uniquePlayers, fullMap } = await loadNormalizedCatalog();
+                catalog = uniquePlayers;
+                set({ players: uniquePlayers, allPlayers: uniquePlayers, playersMap: fullMap });
             }
 
             if (catalog.length > 0) {
                 const seenIds = new Set<string>();
+                const seenNames = new Set<string>();
                 const deduped = catalog.filter((p) => {
                     const k = String(p.id);
-                    if (!k || seenIds.has(k)) return false;
+                    const nKey = normalizePlayerName(p.name);
+                    if (!k || seenIds.has(k) || (nKey && seenNames.has(nKey))) return false;
                     seenIds.add(k);
+                    if (nKey) seenNames.add(nKey);
                     return true;
                 });
 
@@ -1721,37 +1834,98 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
     setLateRetOpen: (lateRetOpen) => set({ lateRetOpen }),
 
-    toggleLatePick: (pid) =>
-        set((s) => {
-            const exists = s.latePicks.some((x) => String(x) === String(pid));
-            return {
-                latePicks: exists
-                    ? s.latePicks.filter((x) => String(x) !== String(pid))
-                    : [...s.latePicks, pid],
-            };
-        }),
+    toggleLatePick: (pid) => {
+        const state = get();
+        const myTeam = state.getMyTeam();
+        if (!myTeam) return;
+
+        const exists = state.latePicks.some((x) => String(x) === String(pid));
+        if (exists) {
+            set({
+                latePicks: state.latePicks.filter((x) => String(x) !== String(pid)),
+            });
+            return;
+        }
+
+        if (state.latePicks.length >= 6) {
+            state.pushToast('Maximum 6 retentions allowed per franchise', 'warn');
+            return;
+        }
+
+        const blockReason = getRetentionBlockReason({
+            pid,
+            myTeam,
+            room: state.room,
+            roomPlayers: state.roomPlayers,
+            playersMap: state.playersMap,
+            retention: state.retention,
+        });
+        if (blockReason) {
+            const pName = state.playersMap[String(pid)]?.name || 'Player';
+            state.pushToast(`${pName} cannot be retained (${blockReason})`, 'error');
+            return;
+        }
+
+        set({ latePicks: [...state.latePicks, pid] });
+    },
 
     commitLateRetention: async () => {
-        const { room, latePicks } = get();
+        const { room } = get();
         const myTeam = get().getMyTeam();
         if (!room || !myTeam) return;
 
-        for (const pid of latePicks) {
+        // Pull fresh room state first so any player sold moments ago is strictly blocked
+        await get().refreshRoom(room.code);
+        const fresh = get();
+        const validPicks: (number | string)[] = [];
+        const skippedNames: string[] = [];
+
+        for (const pid of fresh.latePicks.slice(0, 6)) {
+            const reason = getRetentionBlockReason({
+                pid,
+                myTeam,
+                room: fresh.room,
+                roomPlayers: fresh.roomPlayers,
+                playersMap: fresh.playersMap,
+                retention: fresh.retention,
+            });
+            if (reason) {
+                skippedNames.push(fresh.playersMap[String(pid)]?.name || String(pid));
+            } else {
+                validPicks.push(pid);
+            }
+        }
+
+        for (const pid of validPicks) {
             await get().toggleRetention(pid);
         }
+
+        const finalRetCount = get().roomPlayers.filter(
+            (rp) => rp.team === myTeam && (rp.is_retained || rp.status === 'retained')
+        ).length;
+        const rtmLeft = Math.max(0, 6 - finalRetCount);
+
         await supabase
             .from('room_teams')
-            .update({ ret_done: true })
+            .update({ ret_done: true, rtm: rtmLeft, rtm_left: rtmLeft })
             .eq('room_code', room.code)
             .eq('team', myTeam);
 
         set({ latePicks: [], lateRetOpen: false });
-        get().pushToast(
-            latePicks.length > 0
-                ? `Saved ${latePicks.length} retention(s) · ${Math.max(0, 6 - latePicks.length)} RTM ready`
-                : '0 retentions confirmed · All 6 RTM cards ready',
-            'success'
-        );
+
+        if (skippedNames.length > 0) {
+            get().pushToast(
+                `Skipped already-auctioned: ${skippedNames.join(', ')}. Locked ${finalRetCount} ret · ${rtmLeft} RTM`,
+                'warn'
+            );
+        } else {
+            get().pushToast(
+                finalRetCount > 0
+                    ? `Saved ${finalRetCount} retention(s) · ${rtmLeft} RTM ready`
+                    : '0 retentions confirmed · All 6 RTM cards ready',
+                'success'
+            );
+        }
         await get().refreshRoom(room.code);
     },
 
@@ -1805,41 +1979,17 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 );
                 if (relErr) throw new Error(relErr.message);
             } else {
-                if (room.cur && String(room.cur) === pidStr) {
-                    get().pushToast('Cannot retain a player currently on the auction block', 'warn');
-                    return;
-                }
-
-                const existingRp = roomPlayers.find(
-                    (rp) => String(rp.pid) === pidStr || String(rp.player_id) === pidStr
-                );
-                if (existingRp) {
-                    if (existingRp.status === 'sold') {
-                        get().pushToast(
-                            `${playersMap[pidStr]?.name || 'Player'} is already SOLD to ${existingRp.team} and cannot be retained`,
-                            'error'
-                        );
-                        return;
-                    }
-                    if (existingRp.status === 'live') {
-                        get().pushToast('Cannot retain a player currently live in auction', 'warn');
-                        return;
-                    }
-                    if (existingRp.team && existingRp.team !== myTeam) {
-                        get().pushToast(
-                            `${playersMap[pidStr]?.name || 'Player'} is already retained by ${existingRp.team}`,
-                            'error'
-                        );
-                        return;
-                    }
-                }
-
-                const otherRet = retention.find(
-                    (ret) => String(ret.pid) === pidStr && ret.team !== myTeam
-                );
-                if (otherRet) {
+                const blockReason = getRetentionBlockReason({
+                    pid: pidStr,
+                    myTeam,
+                    room,
+                    roomPlayers,
+                    playersMap,
+                    retention,
+                });
+                if (blockReason) {
                     get().pushToast(
-                        `${playersMap[pidStr]?.name || 'Player'} is already retained by ${otherRet.team}`,
+                        `${playersMap[pidStr]?.name || 'Player'} cannot be retained (${blockReason})`,
                         'error'
                     );
                     return;
@@ -1995,7 +2145,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         try {
             const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
 
-            // Finalize every team's RTM = 6 - retainedCount (supports 0–6 retentions freely)
             if (room.mode === 'm2') {
                 await Promise.all(
                     TEAMS.map((t) => {
@@ -2012,7 +2161,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 );
             }
 
-            // Pick a RANDOM player from Set 1 (the lowest active set)
+            // Pick a RANDOM unretained player from Set 1 (lowest active set)
             const firstRp = pickRandomNextPlayerFromActiveSet(roomPlayers, playersMap, retention);
             const firstPl = firstRp ? playersMap[String(firstRp.pid)] : undefined;
             const startBid = resolveBasePriceCr(firstPl);
@@ -2188,7 +2337,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         try {
             const nowMs = get().serverNow();
 
-            // Single source of truth for advancing after SOLD / UNSOLD transition banner
             if (!room.cur && room.next_at) {
                 const left = Date.parse(String(room.next_at)) - nowMs;
                 if (left <= 0 && room.admin === uid && !advancingLot) {
@@ -2293,9 +2441,140 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         await get().markUnsold();
     },
 
+    // Host can skip the entire active set and jump straight to the next set in ALL modes (ai, m1, m2)
+    skipSet: async () => {
+        const { room, uid, roomPlayers, playersMap, retention } = get();
+        if (!room || room.admin !== uid || advancingLot || !activeRoomGuard) return;
+        if (room.status === 'ended' || room.status === 'lobby') return;
+
+        advancingLot = true;
+        try {
+            // Determine active set number from current player, or from the lowest pending set
+            let activeSet: number | null = null;
+            if (room.cur) {
+                const curPl = playersMap[String(room.cur)];
+                activeSet = curPl ? resolveSetNumber(curPl) : 1;
+            } else {
+                const pending = getUniquePendingPlayers(roomPlayers, playersMap, retention);
+                if (pending.length > 0) {
+                    activeSet = Math.min(...pending.map((rp) => getRoomPlayerSetNum(rp, playersMap)));
+                }
+            }
+
+            if (activeSet === null) return;
+
+            // Collect every unauctioned / live row in activeSet (NEVER touch retained or sold players)
+            const rowsToSkip = roomPlayers.filter((rp) => {
+                if (rp.is_retained || rp.status === 'retained' || rp.status === 'sold' || Boolean(rp.team)) {
+                    return false;
+                }
+                if (rp.status !== 'pending' && rp.status !== 'upcoming' && rp.status !== 'live') {
+                    return false;
+                }
+                return getRoomPlayerSetNum(rp, playersMap) === activeSet;
+            });
+
+            const idsWithPk = rowsToSkip.map((rp) => rp.id).filter(Boolean);
+            if (idsWithPk.length > 0) {
+                await supabase
+                    .from('room_players')
+                    .update({ status: 'unsold', team: null, price: 0, sold_price: 0 })
+                    .eq('room_code', room.code)
+                    .in('id', idsWithPk);
+            } else if (rowsToSkip.length > 0) {
+                const pidStrings = rowsToSkip.map((rp) => String((rp.pid ?? rp.player_id) ?? '')).filter(Boolean);
+                await supabase
+                    .from('room_players')
+                    .update({ status: 'unsold', team: null, price: 0, sold_price: 0 })
+                    .eq('room_code', room.code)
+                    .in('player_id', pidStrings);
+            }
+
+            // Pick next random player from the NEXT set immediately
+            const skippedIdSet = new Set(rowsToSkip.map((rp) => String((rp.pid ?? rp.player_id) ?? '')));
+            const remainingRows = roomPlayers.map((rp) => {
+                const k = String((rp.pid ?? rp.player_id) ?? '');
+                return skippedIdSet.has(k) ? { ...rp, status: 'unsold' as const } : rp;
+            });
+            const nextRp = pickRandomNextPlayerFromActiveSet(remainingRows, playersMap, retention);
+
+            await supabase.from('room_chat').insert({
+                room_code: room.code,
+                uid: 'system',
+                name: 'Auctioneer',
+                text: `HOST SKIPPED SET ${activeSet} (${rowsToSkip.length} players) — Moving to ${nextRp
+                        ? `Set ${getRoomPlayerSetNum(nextRp, playersMap)}`
+                        : 'Auction End'
+                    }`,
+                is_system: true,
+            });
+
+            if (!nextRp) {
+                await supabase
+                    .from('rooms')
+                    .update({
+                        status: 'ended',
+                        cur: null,
+                        cur_player: null,
+                        bid: 0,
+                        cur_bid: 0,
+                        bidder: null,
+                        cur_team: null,
+                        ends_at: null,
+                        bid_end: null,
+                        res_kind: null,
+                        res_setdone: true,
+                        next_at: null,
+                    })
+                    .eq('code', room.code);
+                get().pushToast(`Skipped Set ${activeSet} — No sets left, auction ended`, 'info');
+            } else {
+                const nextPid = String(nextRp.pid);
+                const nextPl = playersMap[nextPid];
+                const startBid = resolveBasePriceCr(nextPl);
+                const bidEnd = new Date(
+                    get().serverNow() + Number(room.bid_sec || 8) * 1000
+                ).toISOString();
+
+                await updateRoomPlayerRow(room.code, roomPlayers, nextPid, { status: 'live' });
+
+                await supabase
+                    .from('rooms')
+                    .update({
+                        status: 'live',
+                        phase: 'auction',
+                        cur: nextPid,
+                        cur_player: nextPid,
+                        bid: startBid,
+                        cur_bid: startBid,
+                        bidder: null,
+                        cur_team: null,
+                        ends_at: bidEnd,
+                        bid_end: bidEnd,
+                        res_kind: null,
+                        res_pid: null,
+                        res_team: null,
+                        res_price: null,
+                        res_setdone: false,
+                        next_at: null,
+                    })
+                    .eq('code', room.code);
+
+                set({ lotBids: [] });
+                get().pushToast(
+                    `Skipped Set ${activeSet} → Moved to Set ${getRoomPlayerSetNum(nextRp, playersMap)}`,
+                    'info'
+                );
+            }
+
+            await get().refreshRoom(room.code);
+        } finally {
+            advancingLot = false;
+        }
+    },
+
     nextPlayer: async () => {
         const { room, uid, roomPlayers, playersMap, retention } = get();
-        // STRICT GUARD: never overwrite a player who is already displaying on the auction block
         if (!room || room.admin !== uid || advancingLot || !activeRoomGuard) return;
         if (room.status !== 'live' || room.cur) return;
 
@@ -2330,7 +2609,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 get().serverNow() + Number(room.bid_sec || 8) * 1000
             ).toISOString();
 
-            // Optimistic DB lock: only advance if rooms.cur is still NULL
             const { data: updatedRows, error: roomUpdErr } = await supabase
                 .from('rooms')
                 .update({
@@ -2357,7 +2635,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
             if (roomUpdErr) throw new Error(roomUpdErr.message);
 
-            // Only mark room_players live if our atomic lock actually claimed the lot
             if (Array.isArray(updatedRows) && updatedRows.length > 0) {
                 await updateRoomPlayerRow(room.code, roomPlayers, nextPid, { status: 'live' });
                 set({ lotBids: [] });
@@ -2392,7 +2669,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
             const nextAt = new Date(get().serverNow() + 1400).toISOString();
 
-            // Atomic guard: only close this exact lot if it is still active
             const { data: closedRows, error: closeErr } = await supabase
                 .from('rooms')
                 .update({
@@ -2588,6 +2864,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         if (action === 'resume') return get().resumeAuction();
         if (action === 'sell') return get().sellNow();
         if (action === 'unsold' || action === 'skip') return get().markUnsold();
+        if (action === 'skip_set' || action === 'skipSet') return get().skipSet();
         if (action === 'undo') return get().undoLastSale();
         if (action === 'end') return get().endAuction();
         if (action === 'start') return get().startAuction();
