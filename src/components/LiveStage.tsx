@@ -47,6 +47,11 @@ import {
 import { getCountryCode, PlayerPhoto, TeamShield } from './PlayerPhoto';
 import { FranchiseOverviewModal, type FranchiseOverviewData } from './FranchiseViews';
 import { LiveTeamInspector } from './LiveTeamInspector';
+import {
+    AuctionPoolDrawer,
+    type PoolTrackerEntry,
+    type PoolTrackerTab,
+} from './AuctionPoolDrawer';
 
 function splitPlayerName(fullName: string): { first: string; last: string } {
     const parts = (fullName || 'Unknown Player').trim().split(/\s+/);
@@ -501,7 +506,6 @@ export function LiveStage() {
     const setProxyBid = useAuctionStore((s) => s.setProxyBid);
     const startAcceleratedRound = useAuctionStore((s) => s.startAcceleratedRound);
     const pushToast = useAuctionStore((s) => s.pushToast);
-    const setModalOpen = useAuctionStore((s) => s.setModalOpen);
     const setActiveTab = useAuctionStore((s) => s.setActiveTab);
 
     const [skippingLot, setSkippingLot] = useState(false);
@@ -509,6 +513,10 @@ export function LiveStage() {
     const [proxyInput, setProxyInput] = useState('');
     const [selectedUnsoldIds, setSelectedUnsoldIds] = useState<string[]>([]);
     const [launchingAccel, setLaunchingAccel] = useState(false);
+    const [poolDrawer, setPoolDrawer] = useState<{ open: boolean; tab: PoolTrackerTab }>({
+        open: false,
+        tab: 'upcoming',
+    });
     const [franchiseModal, setFranchiseModal] = useState<{
         open: boolean;
         team: TeamCode | null;
@@ -708,7 +716,7 @@ export function LiveStage() {
         pushToast,
     ]);
 
-    // Desktop keyboard shortcuts (Space = Bid, P = Pass, F = Franchises, U = Upcoming Pool)
+    // Desktop keyboard shortcuts (Space = Bid, P = Pass, F = Franchises, U = Pool Tracker)
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             const tag = (e.target as HTMLElement | null)?.tagName;
@@ -716,11 +724,12 @@ export function LiveStage() {
             const st = useAuctionStore.getState();
             const mt = st.getMyTeam();
             const alreadyPassed = Boolean(mt && st.passedTeams.includes(mt));
+            const modalBlocking = franchiseModal.open || poolDrawer.open;
 
-            if (e.code === 'Space' && !franchiseModal.open) {
+            if (e.code === 'Space' && !modalBlocking) {
                 e.preventDefault();
                 if (!alreadyPassed) void placeBid();
-            } else if (e.key.toLowerCase() === 'p' && !franchiseModal.open) {
+            } else if (e.key.toLowerCase() === 'p' && !modalBlocking) {
                 e.preventDefault();
                 if (!alreadyPassed) void passLot();
             } else if (e.key.toLowerCase() === 'f') {
@@ -730,12 +739,12 @@ export function LiveStage() {
                     mode: 'overview',
                 }));
             } else if (e.key.toLowerCase() === 'u') {
-                setModalOpen(true, 'up');
+                setPoolDrawer((cur) => ({ open: !cur.open, tab: 'upcoming' }));
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [franchiseModal.open, placeBid, passLot, getMyTeam, setModalOpen]);
+    }, [franchiseModal.open, poolDrawer.open, placeBid, passLot, getMyTeam]);
 
     const franchiseOverviewList = useMemo<FranchiseOverviewData[]>(() => {
         return TEAMS.map((team) => ({
@@ -752,7 +761,7 @@ export function LiveStage() {
         }));
     }, [room, roomTeams, roomPlayers, playersMap, retention, selectedRetPlan, getTeamPurse, isTeamAi]);
 
-    // Deduplicated unsold stars for Phase 2 Accelerated Round
+    // Deduplicated unsold stars for Accelerated Round
     const unsoldStars = useMemo(() => {
         const seenNames = new Set<string>();
         const list: Player[] = [];
@@ -766,6 +775,35 @@ export function LiveStage() {
             list.push(pl);
         }
         return list.sort((a, b) => Number(b.rating ?? 78) - Number(a.rating ?? 78));
+    }, [roomPlayers, playersMap]);
+
+    // Live Pool Tracker entries (Upcoming / Sold / Unsold + Photo Upload Studio)
+    const poolTrackerEntries = useMemo<PoolTrackerEntry[]>(() => {
+        const seen = new Set<string>();
+        const out: PoolTrackerEntry[] = [];
+        for (const rp of roomPlayers) {
+            const pidStr = String((rp.pid ?? rp.player_id) ?? '');
+            const pl = playersMap[pidStr];
+            if (!pl) continue;
+            const nKey = normalizePlayerName(pl.name) || pidStr;
+            if (seen.has(nKey)) continue;
+            seen.add(nKey);
+
+            if (rp.status === 'sold' || rp.status === 'retained' || rp.is_retained) {
+                out.push({
+                    player: pl,
+                    status: 'sold',
+                    team: rp.team ?? null,
+                    price: Number((rp.price ?? rp.sold_price) ?? 0),
+                    isRetained: Boolean(rp.is_retained || rp.status === 'retained'),
+                });
+            } else if (rp.status === 'unsold') {
+                out.push({ player: pl, status: 'unsold' });
+            } else if (rp.status === 'pending' || rp.status === 'upcoming') {
+                out.push({ player: pl, status: 'upcoming' });
+            }
+        }
+        return out;
     }, [roomPlayers, playersMap]);
 
     if (!room) return null;
@@ -785,6 +823,10 @@ export function LiveStage() {
         ...Object.values(playersMap).map((p) => resolveSetNumber(p))
     );
 
+    const soldCount = poolTrackerEntries.filter((e) => e.status === 'sold').length;
+    const unsoldCount = poolTrackerEntries.filter((e) => e.status === 'unsold').length;
+    const upcomingCount = poolTrackerEntries.filter((e) => e.status === 'upcoming').length;
+
     // ==================== AUCTION ENDED + ACCELERATED UNSOLD ROUND DESK ====================
     if (room.status === 'ended') {
         const toggleUnsoldSelection = (pidStr: string) => {
@@ -801,8 +843,8 @@ export function LiveStage() {
                         AUCTION <span className="text-[#f5c542]">CONCLUDED</span>
                     </div>
                     <p className="mx-auto max-w-md text-xs text-[var(--text-muted)]">
-                        All sets are complete. Review final franchise rosters, launch an
-                        Accelerated Unsold Round for missed stars, or simulate the season.
+                        All sets are complete. Review final franchise rosters, inspect Sold / Unsold
+                        lists, launch an Accelerated Unsold Round, or simulate the season.
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
                         <button
@@ -820,6 +862,13 @@ export function LiveStage() {
                         </button>
                         <button
                             type="button"
+                            onClick={() => setPoolDrawer({ open: true, tab: 'sold' })}
+                            className="hud-btn-secondary px-5 py-3 text-xs text-[#00b8ff]"
+                        >
+                            SOLD ({soldCount}) / UNSOLD ({unsoldCount})
+                        </button>
+                        <button
+                            type="button"
                             onClick={() => setActiveTab('sq')}
                             className="hud-btn-secondary px-6 py-3 text-xs"
                         >
@@ -828,7 +877,7 @@ export function LiveStage() {
                     </div>
                 </div>
 
-                {/* PHASE 2: ACCELERATED UNSOLD ROUND LAUNCHER */}
+                {/* ACCELERATED UNSOLD ROUND LAUNCHER */}
                 {unsoldStars.length > 0 && (
                     <div className="ipl-panel-accent space-y-3 p-5">
                         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 pb-2.5">
@@ -954,6 +1003,15 @@ export function LiveStage() {
                         onClose={() => setFranchiseModal((s) => ({ ...s, open: false }))}
                     />
                 )}
+
+                {poolDrawer.open && (
+                    <AuctionPoolDrawer
+                        open={poolDrawer.open}
+                        initialTab={poolDrawer.tab}
+                        entries={poolTrackerEntries}
+                        onClose={() => setPoolDrawer((s) => ({ ...s, open: false }))}
+                    />
+                )}
             </div>
         );
     }
@@ -964,8 +1022,9 @@ export function LiveStage() {
     const nextBid = room.bidder
         ? Number((Number(room.bid) + nextBidIncrement(Number(room.bid))).toFixed(2))
         : baseVal;
-    const jumpOneBid = Number((Math.max(curVal, nextBid) + 1).toFixed(2));
-    const jumpTwoBid = Number((Math.max(curVal, nextBid) + 2).toFixed(2));
+    const jumpOneBid = Number(Math.max(nextBid, curVal + 1).toFixed(2));
+    const jumpTwoBid = Number(Math.max(nextBid, curVal + 2).toFixed(2));
+    const jumpFiveBid = Number(Math.max(nextBid, curVal + 5).toFixed(2));
     const leadingCol = room.bidder ? TEAM_COLORS[room.bidder] : '#f5c542';
     const isLeading = Boolean(myTeam && room.bidder === myTeam);
     const curPidStr = player ? String(player.id) : '';
@@ -1023,6 +1082,7 @@ export function LiveStage() {
 
     const jumpOneDisabled = btnDisabled || myPurse < jumpOneBid;
     const jumpTwoDisabled = btnDisabled || myPurse < jumpTwoBid;
+    const jumpFiveDisabled = btnDisabled || myPurse < jumpFiveBid;
 
     const btnLabel =
         room.status === 'paused'
@@ -1062,7 +1122,7 @@ export function LiveStage() {
     const origRtm = origTeam ? getTeamRtm(roomTeams, origTeam, retention, activePlan) : 0;
 
     return (
-        <div className="mx-auto max-w-6xl space-y-2.5 pb-32">
+        <div className="mx-auto max-w-6xl space-y-2.5 pb-36">
             {/* TOP BROADCAST MASTHEAD */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="flex items-center gap-2">
@@ -1124,16 +1184,39 @@ export function LiveStage() {
                 </span>
             </div>
 
-            {/* HOST & AUCTIONEER TACTICAL CONTROL BAR */}
+            {/* HOST & POOL TRACKER TACTICAL BAR */}
             <div className="ipl-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[10px]">
                 <div className="flex flex-wrap items-center gap-1.5">
                     <button
                         type="button"
-                        onClick={() => setModalOpen(true, 'up')}
-                        className="hud-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[10px]"
+                        onClick={() => {
+                            audio.click();
+                            setPoolDrawer({ open: true, tab: 'upcoming' });
+                        }}
+                        className="hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] text-[#00b8ff]"
                     >
-                        <List className="h-3.5 w-3.5 text-[#00b8ff]" />
-                        UPCOMING POOL
+                        <List className="h-3.5 w-3.5" />
+                        UPCOMING ({upcomingCount})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            audio.click();
+                            setPoolDrawer({ open: true, tab: 'sold' });
+                        }}
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-emerald-400/40 px-2.5 py-1.5 text-[10px] text-emerald-300"
+                    >
+                        SOLD ({soldCount})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            audio.click();
+                            setPoolDrawer({ open: true, tab: 'unsold' });
+                        }}
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-rose-400/40 px-2.5 py-1.5 text-[10px] text-rose-300"
+                    >
+                        UNSOLD ({unsoldCount})
                     </button>
                     <button
                         type="button"
@@ -1144,10 +1227,10 @@ export function LiveStage() {
                                 mode: 'overview',
                             })
                         }
-                        className="hud-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[10px]"
+                        className="hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px]"
                     >
                         <Users className="h-3.5 w-3.5 text-[#f5c542]" />
-                        ALL FRANCHISES
+                        FRANCHISES
                     </button>
                 </div>
 
@@ -1514,7 +1597,7 @@ export function LiveStage() {
                                 </div>
                             </div>
 
-                            {/* PHASE 2: PROXY AUTO-BID BAR */}
+                            {/* PROXY AUTO-BID BAR */}
                             {myTeam && !room.rtm_on && !hasPassed && (
                                 <div
                                     className={`ipl-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] ${proxyArmed ? 'border-[#00b8ff] bg-[#07224d]/95' : ''
@@ -1653,7 +1736,7 @@ export function LiveStage() {
 
             {/* URGENT FLOATING RTM SPOTLIGHT BAR */}
             {myRtmTurn && (
-                <div className="fixed right-2.5 bottom-28 left-2.5 z-40 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-sm border border-[#fde68a] bg-gradient-to-r from-[#f5c542] to-orange-500 px-4 py-2.5 text-[#041024] shadow-2xl">
+                <div className="fixed right-2.5 bottom-32 left-2.5 z-40 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-sm border border-[#fde68a] bg-gradient-to-r from-[#f5c542] to-orange-500 px-4 py-2.5 text-[#041024] shadow-2xl">
                     <span className="flex items-center gap-1.5 font-mono text-xs font-black uppercase">
                         <Zap className="h-4 w-4 shrink-0" />
                         {Number(room.rtm_stage || 1) === 1
@@ -1669,7 +1752,7 @@ export function LiveStage() {
                 </div>
             )}
 
-            {/* CLEAN FIXED BOTTOM BIDDING CONSOLE + LIVE SQUAD ADVISOR */}
+            {/* CLEAN FIXED BOTTOM BIDDING CONSOLE (+1 / +2 / +5 CR JUMPS + LIVE SQUAD ADVISOR) */}
             <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
                 {squadAdvice && myTeam && (
                     <div className="mx-auto mb-1.5 flex max-w-6xl flex-wrap items-center justify-between gap-2 rounded-sm border border-[#3898ff]/25 bg-[#07183b]/90 px-2.5 py-1 font-mono text-[10px]">
@@ -1696,12 +1779,12 @@ export function LiveStage() {
                     </div>
                 )}
 
-                <div className="mx-auto flex max-w-6xl items-center gap-2">
+                <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-1.5 sm:gap-2">
                     <button
                         type="button"
                         disabled={btnDisabled}
                         onClick={() => void placeBid()}
-                        className="paddle-btn flex flex-1 items-center justify-center gap-2 py-3 text-sm sm:text-base"
+                        className="paddle-btn flex min-w-[140px] flex-1 items-center justify-center gap-2 py-3 text-sm sm:text-base"
                     >
                         <Gavel className="h-4 w-4" />
                         {btnLabel}
@@ -1713,18 +1796,30 @@ export function LiveStage() {
                                 type="button"
                                 disabled={jumpOneDisabled}
                                 onClick={() => void placeBid(jumpOneBid)}
-                                className="hud-btn-secondary hidden px-3.5 py-3 font-mono text-xs sm:inline-flex"
+                                title={`Jump bid directly to ${formatCr(jumpOneBid)}`}
+                                className="hud-btn-secondary px-2.5 py-3 font-mono text-[11px] sm:px-3 sm:text-xs"
                             >
-                                +1 CR ({jumpOneBid.toFixed(2)})
+                                +1 CR
                             </button>
 
                             <button
                                 type="button"
                                 disabled={jumpTwoDisabled}
                                 onClick={() => void placeBid(jumpTwoBid)}
-                                className="hud-btn-secondary hidden px-3.5 py-3 font-mono text-xs md:inline-flex"
+                                title={`Jump bid directly to ${formatCr(jumpTwoBid)}`}
+                                className="hud-btn-secondary border-[#00b8ff]/45 px-2.5 py-3 font-mono text-[11px] text-[#00b8ff] sm:px-3 sm:text-xs"
                             >
-                                +2 CR ({jumpTwoBid.toFixed(2)})
+                                +2 CR
+                            </button>
+
+                            <button
+                                type="button"
+                                disabled={jumpFiveDisabled}
+                                onClick={() => void placeBid(jumpFiveBid)}
+                                title={`Jump bid directly to ${formatCr(jumpFiveBid)}`}
+                                className="hud-btn-secondary border-[#f5c542]/55 px-2.5 py-3 font-mono text-[11px] text-[#f5c542] sm:px-3 sm:text-xs"
+                            >
+                                +5 CR
                             </button>
 
                             <button
@@ -1732,7 +1827,7 @@ export function LiveStage() {
                                 disabled={passDisabled}
                                 onClick={() => void passLot()}
                                 title="Opt out of this player (Hotkey: P) to speed up the auction"
-                                className={`hud-btn-secondary inline-flex items-center gap-1.5 px-4 py-3 font-mono text-xs ${hasPassed
+                                className={`hud-btn-secondary inline-flex items-center gap-1 px-3 py-3 font-mono text-xs sm:px-4 ${hasPassed
                                         ? 'border-rose-500/60 bg-rose-950/60 text-rose-300'
                                         : 'border-rose-400/45 text-rose-200 hover:border-rose-400'
                                     }`}
@@ -1752,6 +1847,15 @@ export function LiveStage() {
                     initialTeam={franchiseModal.team}
                     initialMode={franchiseModal.mode}
                     onClose={() => setFranchiseModal((s) => ({ ...s, open: false }))}
+                />
+            )}
+
+            {poolDrawer.open && (
+                <AuctionPoolDrawer
+                    open={poolDrawer.open}
+                    initialTab={poolDrawer.tab}
+                    entries={poolTrackerEntries}
+                    onClose={() => setPoolDrawer((s) => ({ ...s, open: false }))}
                 />
             )}
         </div>

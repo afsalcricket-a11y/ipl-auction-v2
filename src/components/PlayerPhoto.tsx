@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
+import { supabase } from '../store/useAuctionStore';
 import { TEAM_COLORS, type Player, type TeamCode } from '../types/auction';
 
 const PHOTO_CACHE_PREFIX = 'ipl_pimg_v2:';
+const CUSTOM_PHOTO_PREFIX = 'ipl_pimg_custom_v1:';
+const PHOTO_EVENT = 'ipl-player-photo-updated';
+const STORAGE_BUCKET = 'player-photos';
+
 const memoryPhotoCache = new Map<string, string>();
 const inFlightRequests = new Map<string, Promise<string>>();
 
 const CRICKET_REGEX =
     /\b(cricket|cricketer|ipl|indian premier league|bowler|batsman|batter|wicket-?keeper|all-?rounder|t20|ranji)\b/i;
 
-// Disambiguation map for players whose direct Wikipedia title is shared with non-cricketers
 const WIKI_TITLE_OVERRIDES: Record<string, string> = {
     'virat kohli': 'Virat Kohli',
     'rohit sharma': 'Rohit Sharma',
@@ -78,6 +82,21 @@ const WIKI_TITLE_OVERRIDES: Record<string, string> = {
     'fazalhaq farooqi': 'Fazalhaq Farooqi',
 };
 
+function normPhotoKey(name?: string | null): string {
+    return String(name ?? '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ');
+}
+
+function slugifyName(name: string): string {
+    return name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+}
+
 function upgradeThumbResolution(url: string): string {
     if (!url) return '';
     return url.replace(/\/\d+px-/, '/400px-');
@@ -104,7 +123,44 @@ function getDirectPlayerPhoto(player?: Player | null): string {
     return '';
 }
 
+export function readCustomPlayerPhoto(playerName?: string | null): string {
+    const key = normPhotoKey(playerName);
+    if (!key) return '';
+    const mem = memoryPhotoCache.get(`custom:${key}`);
+    if (mem) return mem;
+    try {
+        const stored = localStorage.getItem(CUSTOM_PHOTO_PREFIX + key) || '';
+        if (stored) memoryPhotoCache.set(`custom:${key}`, stored);
+        return stored;
+    } catch {
+        return '';
+    }
+}
+
+export function setCustomPlayerPhoto(playerName: string, url: string): void {
+    const key = normPhotoKey(playerName);
+    if (!key) return;
+    memoryPhotoCache.set(`custom:${key}`, url);
+    memoryPhotoCache.set(key, url);
+    try {
+        if (url) {
+            localStorage.setItem(CUSTOM_PHOTO_PREFIX + key, url);
+        } else {
+            localStorage.removeItem(CUSTOM_PHOTO_PREFIX + key);
+        }
+    } catch {
+        // ignore storage quota errors
+    }
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+            new CustomEvent(PHOTO_EVENT, { detail: { key, url } })
+        );
+    }
+}
+
 function readCachedPhoto(nameKey: string): string | null {
+    const custom = readCustomPlayerPhoto(nameKey);
+    if (custom) return custom;
     if (memoryPhotoCache.has(nameKey)) return memoryPhotoCache.get(nameKey) ?? '';
     try {
         const stored = localStorage.getItem(PHOTO_CACHE_PREFIX + nameKey);
@@ -125,6 +181,85 @@ function writeCachedPhoto(nameKey: string, url: string) {
     } catch {
         // ignore quota errors
     }
+}
+
+// Resize image client-side so uploads are fast and lightweight (~30-60 KB)
+async function compressImageFile(file: File): Promise<{ blob: Blob; dataUrl: string }> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not read image file'));
+        reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => reject(new Error('Invalid image file'));
+            img.onload = () => {
+                const maxSide = 360;
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                const w = Math.max(1, Math.round(img.width * scale));
+                const h = Math.max(1, Math.round(img.height * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    reject(new Error('Canvas unavailable'));
+                    return;
+                }
+                ctx.drawImage(img, 0, 0, w, h);
+                const dataUrl = canvas.toDataURL('image/webp', 0.84);
+                canvas.toBlob(
+                    (blob) => {
+                        resolve({ blob: blob || file, dataUrl });
+                    },
+                    'image/webp',
+                    0.84
+                );
+            };
+            img.src = String(reader.result || '');
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+// Upload photo to Supabase Storage + players table (with instant local fallback)
+export async function uploadPlayerPhotoFile(
+    player: Player,
+    file: File
+): Promise<{ url: string; syncedCloud: boolean }> {
+    const { blob, dataUrl } = await compressImageFile(file);
+    const slug = slugifyName(player.name) || String(player.id);
+    const filePath = `${slug}-${player.id}.webp`;
+
+    let finalUrl = dataUrl;
+    let syncedCloud = false;
+
+    try {
+        const { error: uploadErr } = await supabase.storage
+            .from(STORAGE_BUCKET)
+            .upload(filePath, blob, {
+                contentType: 'image/webp',
+                cacheControl: '3600',
+                upsert: true,
+            });
+
+        if (!uploadErr) {
+            const { data: pubData } = supabase.storage
+                .from(STORAGE_BUCKET)
+                .getPublicUrl(filePath);
+            if (pubData?.publicUrl) {
+                finalUrl = `${pubData.publicUrl}?t=${Date.now()}`;
+                syncedCloud = true;
+                await supabase
+                    .from('players')
+                    .update({ photo_url: finalUrl })
+                    .eq('id', player.id);
+            }
+        }
+    } catch {
+        // keep local compressed dataUrl fallback
+    }
+
+    setCustomPlayerPhoto(player.name, finalUrl);
+    return { url: finalUrl, syncedCloud };
 }
 
 async function fetchWikiSummaryThumb(title: string): Promise<string> {
@@ -176,13 +311,13 @@ async function fetchWikiSearchImage(query: string): Promise<string> {
     return '';
 }
 
-async function resolvePlayerPhotoAsync(playerName: string): Promise<string> {
+export async function resolvePlayerPhotoAsync(playerName: string): Promise<string> {
     const clean = playerName.trim();
     if (!clean) return '';
-    const key = clean.toLowerCase().replace(/\s+/g, ' ');
+    const key = normPhotoKey(clean);
 
     const cached = readCachedPhoto(key);
-    if (cached !== null) return cached;
+    if (cached !== null && cached !== '') return cached;
 
     const existing = inFlightRequests.get(key);
     if (existing) return existing;
@@ -209,6 +344,9 @@ async function resolvePlayerPhotoAsync(playerName: string): Promise<string> {
 
         writeCachedPhoto(key, url);
         inFlightRequests.delete(key);
+        if (url && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent(PHOTO_EVENT, { detail: { key, url } }));
+        }
         return url;
     })();
 
@@ -254,37 +392,49 @@ export function PlayerPhoto({
     className?: string;
     showBadge?: boolean;
 }) {
-    const directUrl = getDirectPlayerPhoto(player);
+    const customUrl = readCustomPlayerPhoto(player?.name);
+    const directUrl = customUrl || getDirectPlayerPhoto(player);
     const [resolvedUrl, setResolvedUrl] = useState<string>(directUrl);
     const [imgFailed, setImgFailed] = useState(false);
 
     useEffect(() => {
+        const key = normPhotoKey(player?.name);
         setImgFailed(false);
+
         if (directUrl) {
             setResolvedUrl(directUrl);
-            return;
-        }
-        if (!player?.name) {
+        } else if (key) {
+            const cached = readCachedPhoto(key);
+            if (cached !== null) {
+                setResolvedUrl(cached);
+            } else {
+                let alive = true;
+                setResolvedUrl('');
+                void resolvePlayerPhotoAsync(player!.name).then((url) => {
+                    if (alive && url) setResolvedUrl(url);
+                });
+                return () => {
+                    alive = false;
+                };
+            }
+        } else {
             setResolvedUrl('');
-            return;
         }
-
-        const key = player.name.trim().toLowerCase().replace(/\s+/g, ' ');
-        const cached = readCachedPhoto(key);
-        if (cached !== null) {
-            setResolvedUrl(cached);
-            return;
-        }
-
-        let alive = true;
-        setResolvedUrl('');
-        void resolvePlayerPhotoAsync(player.name).then((url) => {
-            if (alive && url) setResolvedUrl(url);
-        });
-        return () => {
-            alive = false;
-        };
     }, [player?.id, player?.name, directUrl]);
+
+    useEffect(() => {
+        const key = normPhotoKey(player?.name);
+        if (!key) return;
+        const onPhotoUpdate = (ev: Event) => {
+            const detail = (ev as CustomEvent<{ key: string; url: string }>).detail;
+            if (detail?.key === key && detail.url) {
+                setImgFailed(false);
+                setResolvedUrl(detail.url);
+            }
+        };
+        window.addEventListener(PHOTO_EVENT, onPhotoUpdate);
+        return () => window.removeEventListener(PHOTO_EVENT, onPhotoUpdate);
+    }, [player?.name]);
 
     const prevTeam = (player?.team26 || player?.prev_team || player?.cur_team) as
         | TeamCode
@@ -306,7 +456,6 @@ export function PlayerPhoto({
                 boxShadow: `inset 0 -22px 32px -12px ${accent}55`,
             }}
         >
-            {/* Subtle diagonal broadcast beam inside frame */}
             <div
                 className="pointer-events-none absolute inset-0 opacity-30"
                 style={{
@@ -324,7 +473,6 @@ export function PlayerPhoto({
                     className="relative z-10 h-full w-full object-cover object-top"
                 />
             ) : (
-                /* Clean Broadcast Jersey Silhouette Fallback (never shows broken image icons) */
                 <div className="relative z-10 flex h-full w-full flex-col items-center justify-end overflow-hidden pt-1">
                     <svg
                         viewBox="0 0 120 120"
@@ -387,7 +535,6 @@ export function PlayerPhoto({
                 </div>
             )}
 
-            {/* Bottom-right franchise badge on main cards */}
             {renderBadge && prevTeam && (
                 <span
                     className="absolute right-1.5 bottom-1.5 z-20 rounded-sm px-1.5 py-0.5 font-mono text-[9px] font-black text-white shadow"
@@ -400,7 +547,6 @@ export function PlayerPhoto({
     );
 }
 
-// Crisp Franchise Shield Crest for Sidebar, Inspector & Bid Podium
 export function TeamShield({
     team,
     size = 'md',

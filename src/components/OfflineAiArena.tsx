@@ -6,6 +6,7 @@ import {
     FastForward,
     Flame,
     Gavel,
+    List,
     Pause,
     Plane,
     Play,
@@ -49,6 +50,11 @@ import {
 import { getCountryCode, PlayerPhoto, TeamShield } from './PlayerPhoto';
 import { FranchiseOverviewModal, type FranchiseOverviewData } from './FranchiseViews';
 import { LiveTeamInspector } from './LiveTeamInspector';
+import {
+    AuctionPoolDrawer,
+    type PoolTrackerEntry,
+    type PoolTrackerTab,
+} from './AuctionPoolDrawer';
 
 interface OfflineSold {
     pid: number | string;
@@ -224,7 +230,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const [sold, setSold] = useState<OfflineSold[]>([]);
     const [bidTape, setBidTape] = useState<BidTapeItem[]>([]);
 
-    // Phase 2: Offline Proxy Auto-Bid & Accelerated Unsold Round State
+    // Proxy Auto-Bid & Accelerated Unsold Round State
     const [proxyOn, setProxyOn] = useState(false);
     const [proxyCap, setProxyCap] = useState(0);
     const [proxyInput, setProxyInput] = useState('');
@@ -241,6 +247,12 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         isSetSkip?: boolean;
         summaryNote?: string;
     } | null>(null);
+
+    const [poolDrawer, setPoolDrawer] = useState<{ open: boolean; tab: PoolTrackerTab }>({
+        open: false,
+        tab: 'upcoming',
+    });
+
     const [franchiseModal, setFranchiseModal] = useState<{
         open: boolean;
         team: TeamCode | null;
@@ -344,6 +356,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setProxyCap(0);
         setProxyNotice(null);
         setSelectedUnsoldIds([]);
+        setPoolDrawer({ open: false, tab: 'upcoming' });
         setFranchiseModal({ open: false, team: null, mode: 'overview' });
         setStarted(true);
     };
@@ -374,6 +387,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setProxyOn(false);
         setProxyCap(0);
         setProxyNotice(null);
+        setPoolDrawer({ open: false, tab: 'upcoming' });
         setFranchiseModal({ open: false, team: null, mode: 'overview' });
         setStarted(true);
     };
@@ -625,7 +639,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         [currentPlayer, paused, banner, bidder, myTeam, userPassed, myAudit, curBid, purses, timerSec]
     );
 
-    // Phase 2: Offline Proxy Auto-Bid Execution Loop
+    // Offline Proxy Auto-Bid Execution Loop
     useEffect(() => {
         if (
             !started ||
@@ -693,16 +707,18 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setUserPassed(true);
     }, [currentPlayer, paused, banner, bidder, myTeam, userPassed]);
 
-    // Desktop keyboard shortcuts
+    // Desktop keyboard shortcuts (Space = Bid, P = Pass, F = Franchises, U = Pool Tracker)
     useEffect(() => {
         if (!started) return;
         const onKeyDown = (e: KeyboardEvent) => {
             const tag = (e.target as HTMLElement | null)?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-            if (e.code === 'Space' && !franchiseModal.open) {
+            const modalBlocking = franchiseModal.open || poolDrawer.open;
+
+            if (e.code === 'Space' && !modalBlocking) {
                 e.preventDefault();
                 placeUserBid();
-            } else if (e.key.toLowerCase() === 'p' && !franchiseModal.open) {
+            } else if (e.key.toLowerCase() === 'p' && !modalBlocking) {
                 e.preventDefault();
                 handlePassLot();
             } else if (e.key.toLowerCase() === 'f') {
@@ -711,11 +727,13 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     team: myTeam,
                     mode: 'overview',
                 }));
+            } else if (e.key.toLowerCase() === 'u') {
+                setPoolDrawer((cur) => ({ open: !cur.open, tab: 'upcoming' }));
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [started, franchiseModal.open, placeUserBid, handlePassLot, myTeam]);
+    }, [started, franchiseModal.open, poolDrawer.open, placeUserBid, handlePassLot, myTeam]);
 
     // Smart AI-mode Skip Lot: simulates fair market AI bidding & awards to winning AI team (or Unsold)
     const handleInstantSkip = () => {
@@ -868,7 +886,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         }, 1450);
     };
 
-    // Unsold players eligible for Phase 2 Accelerated Round
+    // Unsold players eligible for Accelerated Round
     const unsoldPlayers = useMemo(() => {
         const soldIds = new Set(sold.map((s) => String(s.pid)));
         const seenNames = new Set<string>();
@@ -882,6 +900,40 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         }
         return out.sort((a, b) => Number(b.rating ?? 78) - Number(a.rating ?? 78));
     }, [pool, sold]);
+
+    // Deduplicated Live Pool Tracker entries (handles Accelerated Unsold Rounds cleanly)
+    const offlinePoolEntries = useMemo<PoolTrackerEntry[]>(() => {
+        const soldMap = new Map<string, OfflineSold>();
+        for (const s of sold) soldMap.set(String(s.pid), s);
+
+        const lastIndexByPid = new Map<string, number>();
+        const playerByPid = new Map<string, Player>();
+        pool.forEach((p, idx) => {
+            const key = String(p.id);
+            lastIndexByPid.set(key, idx);
+            playerByPid.set(key, p);
+        });
+
+        const out: PoolTrackerEntry[] = [];
+        for (const [pidStr, p] of playerByPid.entries()) {
+            const s = soldMap.get(pidStr);
+            if (s) {
+                out.push({ player: p, status: 'sold', team: s.team, price: s.price });
+            } else {
+                const lastIdx = lastIndexByPid.get(pidStr) ?? 0;
+                if (lastIdx < index) {
+                    out.push({ player: p, status: 'unsold' });
+                } else {
+                    out.push({ player: p, status: 'upcoming' });
+                }
+            }
+        }
+        return out;
+    }, [pool, sold, index]);
+
+    const offlineSoldCount = offlinePoolEntries.filter((e) => e.status === 'sold').length;
+    const offlineUnsoldCount = offlinePoolEntries.filter((e) => e.status === 'unsold').length;
+    const offlineUpcomingCount = offlinePoolEntries.filter((e) => e.status === 'upcoming').length;
 
     const launchOfflineAcceleratedRound = () => {
         const chosen =
@@ -984,7 +1036,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         </p>
                     </div>
 
-                    {/* PHASE 2: QUICK-FORMAT POOL PRESETS */}
+                    {/* QUICK-FORMAT POOL PRESETS */}
                     <div className="space-y-1.5">
                         <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-black tracking-widest text-[#f5c542] uppercase">
                             <Flame className="h-3.5 w-3.5" />
@@ -1132,8 +1184,9 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const nextBid = bidder
         ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
         : currentBase;
-    const jumpOneBid = Number((Math.max(curBid, nextBid) + 1).toFixed(2));
-    const jumpTwoBid = Number((Math.max(curBid, nextBid) + 2).toFixed(2));
+    const jumpOneBid = Number(Math.max(nextBid, curBid + 1).toFixed(2));
+    const jumpTwoBid = Number(Math.max(nextBid, curBid + 2).toFixed(2));
+    const jumpFiveBid = Number(Math.max(nextBid, curBid + 5).toFixed(2));
     const isUrgent = timeLeft <= 2.0 && !paused && !banner;
     const clockPct = Math.max(0, Math.min(100, (timeLeft / timerSec) * 100));
     const isCurrentOs = Boolean(
@@ -1173,7 +1226,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const ratings = currentPlayer ? computeRatings(currentPlayer) : { ovr: 82, bat: 82, bowl: 45 };
 
     return (
-        <div className="mx-auto max-w-6xl space-y-2.5 px-2 py-3 pb-32 sm:px-4">
+        <div className="mx-auto max-w-6xl space-y-2.5 px-2 py-3 pb-36 sm:px-4">
             {/* TOP MASTHEAD */}
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1237,27 +1290,49 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 </span>
             </div>
 
-            {/* AUCTIONEER TACTICAL CONTROL BAR */}
+            {/* POOL TRACKER & AUCTIONEER TACTICAL CONTROL BAR */}
             <div className="ipl-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[10px]">
                 <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            audio.click();
+                            setPoolDrawer({ open: true, tab: 'upcoming' });
+                        }}
+                        className="hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] text-[#00b8ff]"
+                    >
+                        <List className="h-3.5 w-3.5" />
+                        UPCOMING ({offlineUpcomingCount})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            audio.click();
+                            setPoolDrawer({ open: true, tab: 'sold' });
+                        }}
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-emerald-400/40 px-2.5 py-1.5 text-[10px] text-emerald-300"
+                    >
+                        SOLD ({offlineSoldCount})
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            audio.click();
+                            setPoolDrawer({ open: true, tab: 'unsold' });
+                        }}
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-rose-400/40 px-2.5 py-1.5 text-[10px] text-rose-300"
+                    >
+                        UNSOLD ({offlineUnsoldCount})
+                    </button>
                     <button
                         type="button"
                         onClick={() =>
                             setFranchiseModal({ open: true, team: myTeam, mode: 'overview' })
                         }
-                        className="hud-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[10px]"
+                        className="hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px]"
                     >
                         <Users className="h-3.5 w-3.5 text-[#f5c542]" />
-                        ALL FRANCHISES
-                    </button>
-                    <button
-                        type="button"
-                        onClick={startOfflineAuction}
-                        title="Restart offline auction from Set 1"
-                        className="hud-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[10px]"
-                    >
-                        <RotateCcw className="h-3 w-3 text-[#00b8ff]" />
-                        RESTART
+                        FRANCHISES
                     </button>
                 </div>
 
@@ -1300,6 +1375,15 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         <FastForward className="h-3 w-3" />
                         AI SKIP SET
                     </button>
+
+                    <button
+                        type="button"
+                        onClick={startOfflineAuction}
+                        title="Restart offline auction from Set 1"
+                        className="hud-btn-secondary inline-flex items-center gap-1 px-2 py-1.5 text-[10px]"
+                    >
+                        <RotateCcw className="h-3 w-3 text-[#00b8ff]" />
+                    </button>
                 </div>
             </div>
 
@@ -1336,6 +1420,13 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                     </button>
                                     <button
                                         type="button"
+                                        onClick={() => setPoolDrawer({ open: true, tab: 'sold' })}
+                                        className="hud-btn-secondary px-5 py-3 text-xs text-[#00b8ff]"
+                                    >
+                                        SOLD ({offlineSoldCount}) / UNSOLD ({offlineUnsoldCount})
+                                    </button>
+                                    <button
+                                        type="button"
                                         onClick={startOfflineAuction}
                                         className="hud-btn-secondary px-6 py-3 text-xs"
                                     >
@@ -1344,7 +1435,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                 </div>
                             </div>
 
-                            {/* PHASE 2: OFFLINE ACCELERATED UNSOLD ROUND */}
+                            {/* OFFLINE ACCELERATED UNSOLD ROUND */}
                             {unsoldPlayers.length > 0 && (
                                 <div className="ipl-panel-accent space-y-3 p-4">
                                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 pb-2">
@@ -1641,7 +1732,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                 </div>
                             </div>
 
-                            {/* PHASE 2: OFFLINE PROXY AUTO-BID BAR */}
+                            {/* OFFLINE PROXY AUTO-BID BAR */}
                             {!userPassed && (
                                 <div
                                     className={`ipl-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] ${proxyOn ? 'border-[#00b8ff] bg-[#07224d]/95' : ''
@@ -1783,7 +1874,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 />
             </div>
 
-            {/* CLEAN FIXED BOTTOM BIDDING CONSOLE + LIVE SQUAD ADVISOR */}
+            {/* CLEAN FIXED BOTTOM BIDDING CONSOLE (+1 / +2 / +5 CR JUMPS + LIVE SQUAD ADVISOR) */}
             <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
                 <div className="mx-auto mb-1.5 flex max-w-6xl flex-wrap items-center justify-between gap-2 rounded-sm border border-[#3898ff]/25 bg-[#07183b]/90 px-2.5 py-1 font-mono text-[10px]">
                     <span className="truncate font-bold text-slate-200">
@@ -1803,12 +1894,12 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     </span>
                 </div>
 
-                <div className="mx-auto flex max-w-6xl items-center gap-2">
+                <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-1.5 sm:gap-2">
                     <button
                         type="button"
                         disabled={bidBlocked || !currentPlayer || Boolean(banner)}
                         onClick={() => placeUserBid()}
-                        className="paddle-btn flex flex-1 items-center justify-center gap-2 py-3 text-sm sm:text-base"
+                        className="paddle-btn flex min-w-[140px] flex-1 items-center justify-center gap-2 py-3 text-sm sm:text-base"
                     >
                         <Gavel className="h-4 w-4" />
                         {bidCtaLabel}
@@ -1823,9 +1914,10 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             purses[myTeam] < jumpOneBid
                         }
                         onClick={() => placeUserBid(jumpOneBid)}
-                        className="hud-btn-secondary hidden px-3.5 py-3 font-mono text-xs sm:inline-flex"
+                        title={`Jump bid directly to ${formatCr(jumpOneBid)}`}
+                        className="hud-btn-secondary px-2.5 py-3 font-mono text-[11px] sm:px-3 sm:text-xs"
                     >
-                        +1 CR ({jumpOneBid.toFixed(2)})
+                        +1 CR
                     </button>
 
                     <button
@@ -1837,9 +1929,25 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             purses[myTeam] < jumpTwoBid
                         }
                         onClick={() => placeUserBid(jumpTwoBid)}
-                        className="hud-btn-secondary hidden px-3.5 py-3 font-mono text-xs md:inline-flex"
+                        title={`Jump bid directly to ${formatCr(jumpTwoBid)}`}
+                        className="hud-btn-secondary border-[#00b8ff]/45 px-2.5 py-3 font-mono text-[11px] text-[#00b8ff] sm:px-3 sm:text-xs"
                     >
-                        +2 CR ({jumpTwoBid.toFixed(2)})
+                        +2 CR
+                    </button>
+
+                    <button
+                        type="button"
+                        disabled={
+                            bidBlocked ||
+                            !currentPlayer ||
+                            Boolean(banner) ||
+                            purses[myTeam] < jumpFiveBid
+                        }
+                        onClick={() => placeUserBid(jumpFiveBid)}
+                        title={`Jump bid directly to ${formatCr(jumpFiveBid)}`}
+                        className="hud-btn-secondary border-[#f5c542]/55 px-2.5 py-3 font-mono text-[11px] text-[#f5c542] sm:px-3 sm:text-xs"
+                    >
+                        +5 CR
                     </button>
 
                     <button
@@ -1847,7 +1955,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         disabled={passDisabled}
                         onClick={handlePassLot}
                         title="Pass on this player (Hotkey: P) to fast-forward bots and close the lot"
-                        className={`hud-btn-secondary inline-flex items-center gap-1.5 px-4 py-3 font-mono text-xs ${userPassed
+                        className={`hud-btn-secondary inline-flex items-center gap-1 px-3 py-3 font-mono text-xs sm:px-4 ${userPassed
                                 ? 'border-rose-500/60 bg-rose-950/60 text-rose-300'
                                 : 'border-rose-400/45 text-rose-200 hover:border-rose-400'
                             }`}
@@ -1865,6 +1973,15 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     initialTeam={franchiseModal.team}
                     initialMode={franchiseModal.mode}
                     onClose={() => setFranchiseModal((s) => ({ ...s, open: false }))}
+                />
+            )}
+
+            {poolDrawer.open && (
+                <AuctionPoolDrawer
+                    open={poolDrawer.open}
+                    initialTab={poolDrawer.tab}
+                    entries={offlinePoolEntries}
+                    onClose={() => setPoolDrawer((s) => ({ ...s, open: false }))}
                 />
             )}
         </div>
