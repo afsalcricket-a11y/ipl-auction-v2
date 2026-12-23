@@ -21,6 +21,7 @@ import {
     auditSquad,
     evaluateFranchiseBid,
     simulateAiInstantResolution,
+    simulateAiSetResolution,
 } from '../lib/aiBrain';
 import {
     buildPresetPool,
@@ -47,6 +48,7 @@ import {
 } from '../types/auction';
 import { getCountryCode, PlayerPhoto, TeamShield } from './PlayerPhoto';
 import { FranchiseOverviewModal, type FranchiseOverviewData } from './FranchiseViews';
+import { LiveTeamInspector } from './LiveTeamInspector';
 
 interface OfflineSold {
     pid: number | string;
@@ -237,6 +239,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setCompleted?: boolean;
         nextSetLabel?: string;
         isSetSkip?: boolean;
+        summaryNote?: string;
     } | null>(null);
     const [franchiseModal, setFranchiseModal] = useState<{
         open: boolean;
@@ -714,7 +717,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [started, franchiseModal.open, placeUserBid, handlePassLot, myTeam]);
 
-    // Smart AI-mode Skip: simulates fair market AI bidding & awards to winning AI team (or Unsold)
+    // Smart AI-mode Skip Lot: simulates fair market AI bidding & awards to winning AI team (or Unsold)
     const handleInstantSkip = () => {
         if (!currentPlayer || banner || finalizingLotRef.current) return;
         audio.click();
@@ -763,6 +766,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         finalizeCurrentLot(resolved.winner, resolved.finalPrice, currentPlayer, index);
     };
 
+    // Smart AI-mode Skip Set: AI franchises draft needed players in the set within their ₹120 Cr purse
     const handleSkipSet = () => {
         if (!currentPlayer || banner || finalizingLotRef.current) return;
         clearNextLotTimer();
@@ -776,12 +780,72 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             nextIdx++;
         }
 
+        const setPlayers = pool.slice(index, nextIdx);
+        const aiTeams = activeTeams.filter((t) => t !== myTeam);
+        const playersLookup: Record<string, Player> = Object.fromEntries(
+            pool.map((p) => [String(p.id), p])
+        );
+        const pseudoRoomPlayers: RoomPlayer[] = sold.map(
+            (s) =>
+                ({
+                    room_code: 'offline',
+                    pid: s.pid,
+                    player_id: String(s.pid),
+                    team: s.team,
+                    price: s.price,
+                    sold_price: s.price,
+                    status: 'sold',
+                    is_retained: false,
+                }) as RoomPlayer
+        );
+        const pseudoRoomTeams: RoomTeam[] = activeTeams.map(
+            (t) =>
+                ({
+                    room_code: 'offline',
+                    team: t,
+                    purse: purses[t],
+                    rtm: 0,
+                    rtm_left: 0,
+                }) as RoomTeam
+        );
+
+        const sim = simulateAiSetResolution({
+            aiTeams,
+            setPlayers,
+            roomPlayers: pseudoRoomPlayers,
+            roomTeams: pseudoRoomTeams,
+            playersMap: playersLookup,
+            retention: [],
+            currentLotPid: String(currentPlayer.id),
+            currentBid: curBid,
+            currentBidder: bidder,
+            remainingPoolAfterSet: Math.max(0, pool.length - nextIdx),
+        });
+
+        if (sim.sales.length > 0) {
+            audio.sold();
+            setSold((prev) => [
+                ...prev,
+                ...sim.sales.map((s) => ({ pid: s.player.id, team: s.team, price: s.price })),
+            ]);
+            setPurses((prev) => {
+                const next = { ...prev };
+                for (const [t, val] of Object.entries(sim.updatedPurses)) {
+                    if (typeof val === 'number') next[t as TeamCode] = val;
+                }
+                return next;
+            });
+        } else {
+            audio.unsold();
+        }
+
         const nextSetPlayer = pool[nextIdx] ?? null;
         const nextSetNum = nextSetPlayer ? resolveSetNumber(nextSetPlayer) : null;
 
         setBanner({
             kind: 'unsold',
-            player: { ...currentPlayer, name: `SET ${curSetNum} SKIPPED` },
+            player: { ...currentPlayer, name: `SET ${curSetNum} AI-SIMULATED` },
+            summaryNote: `${sim.sales.length} SIGNED BY AI FRANCHISES · ${sim.unsoldPids.length} UNSOLD`,
             setCompleted: true,
             nextSetLabel: nextSetPlayer
                 ? nextSetPlayer.set_name || `Set ${nextSetNum}`
@@ -801,7 +865,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 setTimeLeft(timerSec);
             }
             finalizingLotRef.current = false;
-        }, 950);
+        }, 1450);
     };
 
     // Unsold players eligible for Phase 2 Accelerated Round
@@ -915,8 +979,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             IPL <span className="text-[#f5c542]">OFFLINE VS AI</span> AUCTION
                         </h2>
                         <p className="mt-1 text-xs text-[var(--text-muted)]">
-                            Choose Mega, Mini, or Blitz pools with autonomous AI bidding, proxy
-                            auto-bid caps, and optional accelerated unsold rounds.
+                            Choose Mega, Mini, or Blitz pools with autonomous AI bidding, live team
+                            scouting, proxy auto-bid caps, and need-based AI set simulation.
                         </p>
                     </div>
 
@@ -1173,6 +1237,72 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 </span>
             </div>
 
+            {/* AUCTIONEER TACTICAL CONTROL BAR */}
+            <div className="ipl-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[10px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                        type="button"
+                        onClick={() =>
+                            setFranchiseModal({ open: true, team: myTeam, mode: 'overview' })
+                        }
+                        className="hud-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[10px]"
+                    >
+                        <Users className="h-3.5 w-3.5 text-[#f5c542]" />
+                        ALL FRANCHISES
+                    </button>
+                    <button
+                        type="button"
+                        onClick={startOfflineAuction}
+                        title="Restart offline auction from Set 1"
+                        className="hud-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[10px]"
+                    >
+                        <RotateCcw className="h-3 w-3 text-[#00b8ff]" />
+                        RESTART
+                    </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                        type="button"
+                        disabled={!currentPlayer}
+                        onClick={() => {
+                            audio.click();
+                            setPaused((p) => !p);
+                        }}
+                        className="hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px]"
+                    >
+                        {paused ? (
+                            <Play className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                            <Pause className="h-3 w-3 text-[#f5c542]" />
+                        )}
+                        {paused ? 'RESUME' : 'PAUSE'}
+                    </button>
+
+                    <button
+                        type="button"
+                        disabled={!currentPlayer || Boolean(banner)}
+                        onClick={handleInstantSkip}
+                        title="Skip player — AI teams automatically bid and sign at real market value"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#00b8ff]/50 px-2.5 py-1.5 text-[10px] text-[#00b8ff]"
+                    >
+                        <SkipForward className="h-3 w-3" />
+                        AI SKIP LOT
+                    </button>
+
+                    <button
+                        type="button"
+                        disabled={!currentPlayer || Boolean(banner)}
+                        onClick={handleSkipSet}
+                        title="Skip set — AI teams automatically draft needed players within their ₹120 Cr budget"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/55 px-2.5 py-1.5 text-[10px] text-[#f5c542]"
+                    >
+                        <FastForward className="h-3 w-3" />
+                        AI SKIP SET
+                    </button>
+                </div>
+            </div>
+
             {/* MAIN TWO-COLUMN FLOOR */}
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
                 {/* LEFT STAGE (8 COLS) */}
@@ -1320,7 +1450,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         >
                             {banner.isSetSkip ? (
                                 <div className="flex h-20 w-20 items-center justify-center rounded-sm border border-[#f5c542]/50 bg-[#061533] text-[#f5c542]">
-                                    <SkipForward className="h-10 w-10" />
+                                    <FastForward className="h-10 w-10" />
                                 </div>
                             ) : (
                                 <PlayerPhoto
@@ -1338,7 +1468,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                     }`}
                             >
                                 {banner.isSetSkip
-                                    ? 'SET SKIPPED'
+                                    ? 'AI SET DRAFT COMPLETE'
                                     : banner.kind === 'sold'
                                         ? 'HAMMER DOWN — SOLD'
                                         : 'PASSED — UNSOLD'}
@@ -1346,6 +1476,11 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             <div className="font-broadcast text-5xl leading-none font-bold text-white">
                                 {banner.player.name}
                             </div>
+                            {banner.summaryNote && (
+                                <div className="font-mono text-xs font-black tracking-wide text-[#f5c542]">
+                                    {banner.summaryNote}
+                                </div>
+                            )}
                             {banner.kind === 'sold' && banner.team && (
                                 <div className="flex items-center gap-2 font-mono text-base font-black text-[#f5c542]">
                                     <TeamShield team={banner.team} size="sm" />
@@ -1636,81 +1771,19 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     )}
                 </div>
 
-                {/* RIGHT SIDEBAR: FRANCHISES LEADERBOARD (4 COLS) */}
-                <aside className="ipl-panel-accent flex flex-col overflow-hidden lg:col-span-4">
-                    <div className="grid grid-cols-12 border-b border-[#3898ff]/35 bg-[#07193c] px-3 py-2.5 font-mono text-[10px] font-black tracking-wider uppercase">
-                        <span className="col-span-5 text-white">FRANCHISES</span>
-                        <span className="col-span-3 text-right text-[#f5c542]">PURSE</span>
-                        <span className="col-span-2 text-right text-[#f5c542]">SQUAD</span>
-                        <span className="col-span-2 text-right text-[#f5c542]">OS</span>
-                    </div>
-
-                    <div className="divide-y divide-[#3898ff]/15">
-                        {activeTeams.map((t) => {
-                            const roster = sold
-                                .filter((s) => s.team === t)
-                                .map((s) => pool.find((p) => String(p.id) === String(s.pid)))
-                                .filter((p): p is Player => Boolean(p));
-                            const audit = auditSquad(roster);
-                            const isLead = bidder === t;
-                            const isMine = myTeam === t;
-                            const isOut = isMine && userPassed;
-
-                            return (
-                                <button
-                                    key={t}
-                                    type="button"
-                                    onClick={() =>
-                                        setFranchiseModal({ open: true, team: t, mode: 'overview' })
-                                    }
-                                    className={`relative grid w-full grid-cols-12 items-center px-3 py-2 text-left transition ${isLead
-                                            ? 'bg-[#12453b]/90 ring-1 ring-inset ring-emerald-400/60'
-                                            : isMine
-                                                ? 'bg-[#0b2759]/80 hover:bg-[#0f3473]'
-                                                : 'hover:bg-[#0b214a]/75'
-                                        } ${isOut && !isLead ? 'opacity-65' : ''}`}
-                                >
-                                    {isMine && (
-                                        <span className="absolute top-1 bottom-1 left-0.5 w-1 rounded-full bg-[#f5c542]" />
-                                    )}
-                                    <div className="col-span-5 flex items-center gap-1.5">
-                                        <TeamShield team={t} size="sm" />
-                                        <span className="font-mono text-xs font-black text-white">
-                                            {t}
-                                        </span>
-                                        {isOut && !isLead && (
-                                            <span className="rounded-sm bg-rose-500/20 px-1 py-0.5 font-mono text-[8px] font-black text-rose-300">
-                                                OUT
-                                            </span>
-                                        )}
-                                    </div>
-                                    <span className="col-span-3 text-right font-mono tabular-nums text-xs font-black text-[#f5c542]">
-                                        {purses[t].toFixed(2)} Cr
-                                    </span>
-                                    <span className="col-span-2 text-right font-mono tabular-nums text-xs font-bold text-white">
-                                        {audit.total}
-                                    </span>
-                                    <span className="col-span-2 text-right font-mono tabular-nums text-xs font-bold text-slate-300">
-                                        {audit.os}
-                                    </span>
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    <button
-                        type="button"
-                        onClick={() =>
-                            setFranchiseModal({ open: true, team: myTeam, mode: 'overview' })
-                        }
-                        className="mt-auto border-t border-[#3898ff]/30 bg-[#061533] py-2 font-mono text-[10px] font-black tracking-wider text-[#00b8ff] uppercase hover:bg-[#0c2659]"
-                    >
-                        CLICK ANY FRANCHISE FOR OVERVIEW &amp; SQUAD
-                    </button>
-                </aside>
+                {/* RIGHT SIDEBAR: LIVE TEAM STANDINGS & INTEL INSPECTOR (4 COLS) */}
+                <LiveTeamInspector
+                    franchises={franchiseOverviewList}
+                    myTeam={myTeam}
+                    leadingBidder={bidder}
+                    passedTeams={userPassed ? [myTeam] : []}
+                    onOpenFullModal={(team) =>
+                        setFranchiseModal({ open: true, team, mode: 'overview' })
+                    }
+                />
             </div>
 
-            {/* FIXED BOTTOM BROADCAST ACTION BAR + LIVE SQUAD ADVISOR */}
+            {/* CLEAN FIXED BOTTOM BIDDING CONSOLE + LIVE SQUAD ADVISOR */}
             <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
                 <div className="mx-auto mb-1.5 flex max-w-6xl flex-wrap items-center justify-between gap-2 rounded-sm border border-[#3898ff]/25 bg-[#07183b]/90 px-2.5 py-1 font-mono text-[10px]">
                     <span className="truncate font-bold text-slate-200">
@@ -1730,29 +1803,15 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     </span>
                 </div>
 
-                <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-1.5 sm:gap-2">
+                <div className="mx-auto flex max-w-6xl items-center gap-2">
                     <button
                         type="button"
                         disabled={bidBlocked || !currentPlayer || Boolean(banner)}
                         onClick={() => placeUserBid()}
-                        className="paddle-btn flex flex-1 items-center justify-center gap-2 py-3 text-sm"
+                        className="paddle-btn flex flex-1 items-center justify-center gap-2 py-3 text-sm sm:text-base"
                     >
                         <Gavel className="h-4 w-4" />
                         {bidCtaLabel}
-                    </button>
-
-                    <button
-                        type="button"
-                        disabled={passDisabled}
-                        onClick={handlePassLot}
-                        title="Pass on this player (Hotkey: P) to fast-forward bots and close the lot"
-                        className={`hud-btn-secondary inline-flex items-center gap-1 px-3.5 py-3 font-mono text-xs ${userPassed
-                                ? 'border-rose-500/60 bg-rose-950/60 text-rose-300'
-                                : 'border-rose-400/45 text-rose-200 hover:border-rose-400'
-                            }`}
-                    >
-                        <XCircle className="h-3.5 w-3.5" />
-                        <span>{userPassed ? 'OUT' : 'PASS'}</span>
                     </button>
 
                     <button
@@ -1764,7 +1823,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             purses[myTeam] < jumpOneBid
                         }
                         onClick={() => placeUserBid(jumpOneBid)}
-                        className="hud-btn-secondary hidden px-3 py-3 font-mono text-xs md:inline-flex"
+                        className="hud-btn-secondary hidden px-3.5 py-3 font-mono text-xs sm:inline-flex"
                     >
                         +1 CR ({jumpOneBid.toFixed(2)})
                     </button>
@@ -1778,63 +1837,23 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             purses[myTeam] < jumpTwoBid
                         }
                         onClick={() => placeUserBid(jumpTwoBid)}
-                        className="hud-btn-secondary hidden px-3 py-3 font-mono text-xs lg:inline-flex"
+                        className="hud-btn-secondary hidden px-3.5 py-3 font-mono text-xs md:inline-flex"
                     >
                         +2 CR ({jumpTwoBid.toFixed(2)})
                     </button>
 
                     <button
                         type="button"
-                        disabled={!currentPlayer || Boolean(banner)}
-                        onClick={handleInstantSkip}
-                        title="Skip player — AI teams automatically bid and sign at real market value"
-                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#00b8ff]/50 px-3 py-3 font-mono text-xs text-[#00b8ff]"
+                        disabled={passDisabled}
+                        onClick={handlePassLot}
+                        title="Pass on this player (Hotkey: P) to fast-forward bots and close the lot"
+                        className={`hud-btn-secondary inline-flex items-center gap-1.5 px-4 py-3 font-mono text-xs ${userPassed
+                                ? 'border-rose-500/60 bg-rose-950/60 text-rose-300'
+                                : 'border-rose-400/45 text-rose-200 hover:border-rose-400'
+                            }`}
                     >
-                        <FastForward className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">SKIP (AI)</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        disabled={!currentPlayer || Boolean(banner)}
-                        onClick={handleSkipSet}
-                        title="Skip all remaining players in this set and jump to the next set"
-                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/55 px-3 py-3 font-mono text-xs text-[#f5c542]"
-                    >
-                        <SkipForward className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">SKIP SET</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => {
-                            audio.click();
-                            setPaused((p) => !p);
-                        }}
-                        className="hud-btn-secondary inline-flex items-center gap-1 px-3 py-3 font-mono text-xs"
-                    >
-                        {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-                        <span className="hidden sm:inline">{paused ? 'RESUME' : 'PAUSE'}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() =>
-                            setFranchiseModal({ open: true, team: myTeam, mode: 'overview' })
-                        }
-                        className="hud-btn-secondary inline-flex items-center gap-1 px-3 py-3 font-mono text-xs"
-                    >
-                        <Users className="h-3.5 w-3.5 text-[#00b8ff]" />
-                        <span className="hidden sm:inline">FRANCHISES</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={startOfflineAuction}
-                        className="hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-3 font-mono text-xs"
-                        title="Reset Auction"
-                    >
-                        <RotateCcw className="h-3.5 w-3.5" />
+                        <XCircle className="h-4 w-4" />
+                        <span>{userPassed ? 'OUT' : 'PASS'}</span>
                     </button>
                 </div>
             </div>

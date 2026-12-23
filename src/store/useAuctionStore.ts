@@ -6,6 +6,7 @@ import {
     resolveBasePriceCr,
     resolveSetNumber,
     simulateAiInstantResolution,
+    simulateAiSetResolution,
 } from '../lib/aiBrain';
 import { buildPresetPool, type PoolPreset } from '../lib/squadAdvisor';
 import * as transportLib from '../lib/transport';
@@ -2599,8 +2600,9 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         }
     },
 
+    // Smart AI-mode Skip Set: AI franchises draft needed players in the set within their ₹120 Cr purse
     skipSet: async () => {
-        const { room, uid, roomPlayers, playersMap, retention } = get();
+        const { room, uid, roomPlayers, roomTeams, playersMap, retention } = get();
         if (!room || room.admin !== uid || advancingLot || !activeRoomGuard) return;
         if (room.status === 'ended' || room.status === 'lobby') return;
 
@@ -2619,7 +2621,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
             if (activeSet === null) return;
 
-            const rowsToSkip = roomPlayers.filter((rp) => {
+            const rowsInSet = roomPlayers.filter((rp) => {
                 if (rp.is_retained || rp.status === 'retained' || rp.status === 'sold' || Boolean(rp.team)) {
                     return false;
                 }
@@ -2629,37 +2631,133 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 return getRoomPlayerSetNum(rp, playersMap) === activeSet;
             });
 
-            const idsWithPk = rowsToSkip.map((rp) => rp.id).filter(Boolean);
-            if (idsWithPk.length > 0) {
-                await supabase
-                    .from('room_players')
-                    .update({ status: 'unsold', team: null, price: 0, sold_price: 0 })
-                    .eq('room_code', room.code)
-                    .in('id', idsWithPk);
-            } else if (rowsToSkip.length > 0) {
-                const pidStrings = rowsToSkip.map((rp) => String((rp.pid ?? rp.player_id) ?? '')).filter(Boolean);
-                await supabase
-                    .from('room_players')
-                    .update({ status: 'unsold', team: null, price: 0, sold_price: 0 })
-                    .eq('room_code', room.code)
-                    .in('player_id', pidStrings);
+            const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
+            const aiTeams = get().getAiTeams();
+            const setPidSet = new Set(rowsInSet.map((rp) => String((rp.pid ?? rp.player_id) ?? '')));
+
+            const remainingAfterSet = getUniquePendingPlayers(roomPlayers, playersMap, retention).filter(
+                (rp) => !setPidSet.has(String((rp.pid ?? rp.player_id) ?? ''))
+            ).length;
+
+            let soldCount = 0;
+            let unsoldCount = rowsInSet.length;
+
+            if (isAiRoom && aiTeams.length > 0 && rowsInSet.length > 0) {
+                const seenNames = new Set<string>();
+                const setPlayers: Player[] = [];
+                for (const rp of rowsInSet) {
+                    const pidStr = String((rp.pid ?? rp.player_id) ?? '');
+                    const pl = playersMap[pidStr];
+                    if (!pl) continue;
+                    const nKey = normalizePlayerName(pl.name) || pidStr;
+                    if (seenNames.has(nKey)) continue;
+                    seenNames.add(nKey);
+                    setPlayers.push(pl);
+                }
+
+                const sim = simulateAiSetResolution({
+                    aiTeams,
+                    setPlayers,
+                    roomPlayers,
+                    roomTeams,
+                    playersMap,
+                    retention,
+                    currentLotPid: room.cur ? String(room.cur) : null,
+                    currentBid: Number(room.bid || 0),
+                    currentBidder: room.bidder ?? null,
+                    remainingPoolAfterSet: remainingAfterSet,
+                });
+
+                soldCount = sim.sales.length;
+                unsoldCount = sim.unsoldPids.length;
+
+                const soldPidSet = new Set(sim.sales.map((s) => s.pid));
+                const unsoldRows = rowsInSet.filter(
+                    (rp) => !soldPidSet.has(String((rp.pid ?? rp.player_id) ?? ''))
+                );
+
+                const dbWrites: PromiseLike<any>[] = sim.sales.map((sale) =>
+                    updateRoomPlayerRow(room.code, roomPlayers, sale.pid, {
+                        team: sale.team,
+                        price: sale.price,
+                        sold_price: sale.price,
+                        status: 'sold',
+                    })
+                );
+
+                const unsoldPkIds = unsoldRows.map((rp) => rp.id).filter(Boolean);
+                if (unsoldPkIds.length > 0) {
+                    dbWrites.push(
+                        supabase
+                            .from('room_players')
+                            .update({ status: 'unsold', team: null, price: 0, sold_price: 0 })
+                            .eq('room_code', room.code)
+                            .in('id', unsoldPkIds)
+                    );
+                } else if (unsoldRows.length > 0) {
+                    const uPids = unsoldRows
+                        .map((rp) => String((rp.pid ?? rp.player_id) ?? ''))
+                        .filter(Boolean);
+                    dbWrites.push(
+                        supabase
+                            .from('room_players')
+                            .update({ status: 'unsold', team: null, price: 0, sold_price: 0 })
+                            .eq('room_code', room.code)
+                            .in('player_id', uPids)
+                    );
+                }
+
+                for (const [teamKey, newPurse] of Object.entries(sim.updatedPurses)) {
+                    if (typeof newPurse === 'number') {
+                        dbWrites.push(
+                            supabase
+                                .from('room_teams')
+                                .update({ purse: newPurse })
+                                .eq('room_code', room.code)
+                                .eq('team', teamKey)
+                        );
+                    }
+                }
+
+                await Promise.all(dbWrites);
+            } else {
+                const idsWithPk = rowsInSet.map((rp) => rp.id).filter(Boolean);
+                if (idsWithPk.length > 0) {
+                    await supabase
+                        .from('room_players')
+                        .update({ status: 'unsold', team: null, price: 0, sold_price: 0 })
+                        .eq('room_code', room.code)
+                        .in('id', idsWithPk);
+                } else if (rowsInSet.length > 0) {
+                    const pidStrings = rowsInSet
+                        .map((rp) => String((rp.pid ?? rp.player_id) ?? ''))
+                        .filter(Boolean);
+                    await supabase
+                        .from('room_players')
+                        .update({ status: 'unsold', team: null, price: 0, sold_price: 0 })
+                        .eq('room_code', room.code)
+                        .in('player_id', pidStrings);
+                }
             }
 
-            const skippedIdSet = new Set(rowsToSkip.map((rp) => String((rp.pid ?? rp.player_id) ?? '')));
             const remainingRows = roomPlayers.map((rp) => {
                 const k = String((rp.pid ?? rp.player_id) ?? '');
-                return skippedIdSet.has(k) ? { ...rp, status: 'unsold' as const } : rp;
+                return setPidSet.has(k) ? { ...rp, status: 'unsold' as const } : rp;
             });
             const nextRp = pickRandomNextPlayerFromActiveSet(remainingRows, playersMap, retention);
+
+            const summaryText =
+                isAiRoom && aiTeams.length > 0
+                    ? `SET ${activeSet} AI-SIMULATED: ${soldCount} signed by AI teams · ${unsoldCount} unsold → Moving to ${nextRp ? `Set ${getRoomPlayerSetNum(nextRp, playersMap)}` : 'Auction End'
+                    }`
+                    : `HOST SKIPPED SET ${activeSet} (${rowsInSet.length} players) → Moving to ${nextRp ? `Set ${getRoomPlayerSetNum(nextRp, playersMap)}` : 'Auction End'
+                    }`;
 
             await supabase.from('room_chat').insert({
                 room_code: room.code,
                 uid: 'system',
                 name: 'Auctioneer',
-                text: `HOST SKIPPED SET ${activeSet} (${rowsToSkip.length} players) — Moving to ${nextRp
-                    ? `Set ${getRoomPlayerSetNum(nextRp, playersMap)}`
-                    : 'Auction End'
-                    }`,
+                text: summaryText,
                 is_system: true,
             });
 
@@ -2681,7 +2779,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                         next_at: null,
                     })
                     .eq('code', room.code);
-                get().pushToast(`Skipped Set ${activeSet} — No sets left, auction ended`, 'info');
+                get().pushToast(summaryText, 'info');
             } else {
                 const nextPid = String(nextRp.pid);
                 const nextPl = playersMap[nextPid];
@@ -2715,10 +2813,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     .eq('code', room.code);
 
                 set({ lotBids: [], passedTeams: [] });
-                get().pushToast(
-                    `Skipped Set ${activeSet} → Moved to Set ${getRoomPlayerSetNum(nextRp, playersMap)}`,
-                    'info'
-                );
+                get().pushToast(summaryText, 'success');
             }
 
             await get().refreshRoom(room.code);

@@ -84,6 +84,14 @@ export interface SquadAudit {
     avgRating: number;
 }
 
+export interface AiSetSale {
+    pid: string;
+    player: Player;
+    team: TeamCode;
+    price: number;
+    reason: string;
+}
+
 function normName(name?: string | null): string {
     return String(name ?? '')
         .trim()
@@ -145,9 +153,9 @@ export function resolveBasePriceCr(raw?: any): number {
         const parsed = Number(cleaned);
         if (Number.isFinite(parsed) && parsed > 0) {
             if (parsed >= 20) {
-                parsedVal = parsed / 100; // Convert Lakhs (e.g. 200, 150, 75, 50, 30) to Crores
+                parsedVal = parsed / 100;
             } else if (parsed < 0.2) {
-                parsedVal = parsed * 10; // Fix broken 0.03 -> 0.30 Crore typos
+                parsedVal = parsed * 10;
             } else {
                 parsedVal = parsed;
             }
@@ -162,7 +170,6 @@ export function resolveBasePriceCr(raw?: any): number {
         Boolean(raw.country && String(raw.country).toLowerCase() !== 'india');
     const isLeader = KNOWN_LEADERS.has(normName(raw.name));
 
-    // Enforce realistic IPL Base Price floors so 2 Cr stars never show up at 30 Lakhs
     let tierFloor = 0.3;
     if (setNum <= 2 || rating >= 88 || isLeader) {
         tierFloor = 2.0;
@@ -225,7 +232,6 @@ export function auditSquad(rosterPlayers: Player[]): SquadAudit {
     };
 }
 
-// Deterministic per-(team, player) scouting preference (tight 0.90x .. 1.12x variance)
 function stableAffinity(team: TeamCode, playerId: number | string): number {
     const key = `${team}:${String(playerId)}`;
     let hash = 2166136261;
@@ -237,8 +243,11 @@ function stableAffinity(team: TeamCode, playerId: number | string): number {
     return 0.9 + norm * 0.22;
 }
 
-// Realistic IPL Market Value & Hard Ceiling by OVR Rating
-function getTierEconomics(rating: number, base: number, setOrd: number): {
+function getTierEconomics(
+    rating: number,
+    base: number,
+    setOrd: number
+): {
     fairValue: number;
     hardCap: number;
     tier: 'marquee' | 'starter' | 'regular' | 'depth';
@@ -313,8 +322,7 @@ export function evaluateFranchiseBid(params: {
 
     const base = resolveBasePriceCr(player);
     const parsedCur = Number(currentBid);
-    const safeCurrentBid =
-        Number.isFinite(parsedCur) && parsedCur >= base ? parsedCur : base;
+    const safeCurrentBid = Number.isFinite(parsedCur) && parsedCur >= base ? parsedCur : base;
     const nextBid = currentBidder
         ? Number((safeCurrentBid + nextBidIncrement(safeCurrentBid)).toFixed(2))
         : base;
@@ -333,7 +341,6 @@ export function evaluateFranchiseBid(params: {
         return { shouldBid: false, maxValuation: 0, nextBid, reason: 'Overseas full (8/8)' };
     }
 
-    // 1. Strict ₹120 Cr Squad-Building Reserve (guarantee ability to fill at least 18-22 players)
     const slotsToMin = Math.max(0, SQUAD_TARGET.minTotal - audit.total - 1);
     const slotsToIdeal = Math.max(0, SQUAD_TARGET.idealTotal - audit.total - 1);
     const hardReserve = slotsToMin * 0.35;
@@ -342,7 +349,6 @@ export function evaluateFranchiseBid(params: {
         return { shouldBid: false, maxValuation: spendablePurse, nextBid, reason: 'Purse reserve' };
     }
 
-    // 2. Role Need & Playing XI Combination Analysis
     const role = (player.role || '').toLowerCase();
     const dna = FRANCHISE_DNA[team];
     let roleNeed = 1.0;
@@ -381,7 +387,6 @@ export function evaluateFranchiseBid(params: {
         else roleNeed = 0.38;
     }
 
-    // 3. Captaincy / Leadership & Marquee Distribution
     const rawRating = Number(player.rating ?? 80);
     const rating = Number.isFinite(rawRating) ? rawRating : 80;
     const isLeader = isCaptainCandidate(player);
@@ -389,17 +394,16 @@ export function evaluateFranchiseBid(params: {
 
     if (isLeader) {
         if (audit.captains === 0) {
-            leaderMult = 1.2; // Actively pursue a franchise captain
+            leaderMult = 1.2;
             roleLabel = `${roleLabel}·CAP`;
         } else if (audit.captains >= 2) {
-            leaderMult = 0.82; // Already have 2 leaders; avoid hoarding captains
+            leaderMult = 0.82;
         }
     }
     if (rating >= 88 && audit.marqueeStars >= 3) {
-        leaderMult *= 0.8; // Prevent one AI team from hoarding all marquee stars
+        leaderMult *= 0.8;
     }
 
-    // 4. Overseas vs Indian Core Discipline
     let balanceMult = 1.0;
     if (isOs) {
         if (audit.os >= 6 && rating < 85) balanceMult = 0.45;
@@ -408,7 +412,6 @@ export function evaluateFranchiseBid(params: {
         balanceMult = 1.18;
     }
 
-    // 5. Realistic IPL Fair Value + Dynamic Purse-Pacing Budget Cap
     const setOrd = resolveSetNumber(player);
     const econ = getTierEconomics(rating, base, setOrd);
 
@@ -417,15 +420,9 @@ export function evaluateFranchiseBid(params: {
     const affinity = stableAffinity(team, player.id);
 
     const rawMult =
-        roleNeed *
-        leaderMult *
-        balanceMult *
-        dna.starAggression *
-        loyaltyBoost *
-        affinity;
+        roleNeed * leaderMult * balanceMult * dna.starAggression * loyaltyBoost * affinity;
     const clampedMult = Math.min(1.38, Math.max(0.32, rawMult));
 
-    // Calculate sustainable purse pacing across remaining slots up to 22 players
     const avgBudgetPerRemainingSlot = spendablePurse / Math.max(1, slotsToIdeal + 1);
     let pursePacingCap = spendablePurse;
 
@@ -455,22 +452,17 @@ export function evaluateFranchiseBid(params: {
         );
     }
 
-    // Late-auction squad completion: ensure teams below 18 players still pick up available talent at base
-    const urgentSquadFill =
-        audit.total < SQUAD_TARGET.minTotal && remainingPlayersCount <= 45;
+    const urgentSquadFill = audit.total < SQUAD_TARGET.minTotal && remainingPlayersCount <= 45;
     let computedMax = Math.min(econ.fairValue * clampedMult, pursePacingCap, spendablePurse);
 
     if (urgentSquadFill && computedMax < base && spendablePurse >= base) {
         computedMax = base;
     }
 
-    // Round down to clean 0.25 Cr increments (or base price) so AI ceilings look authentic
     const maxValuation =
         computedMax < base
             ? 0
-            : Number(
-                Math.max(base, Math.floor(computedMax * 4) / 4).toFixed(2)
-            );
+            : Number(Math.max(base, Math.floor(computedMax * 4) / 4).toFixed(2));
 
     return {
         shouldBid: maxValuation >= nextBid,
@@ -556,15 +548,13 @@ export function pickBestAiDecision(params: {
 
     if (!candidates.length) return null;
 
-    // Top 2 highest-valuing teams duel realistically up to their ceiling
     const duelists = candidates.slice(0, 2);
-    const chosen =
-        duelists.length === 2 && Math.random() < 0.4 ? duelists[1] : duelists[0];
+    const chosen = duelists.length === 2 && Math.random() < 0.4 ? duelists[1] : duelists[0];
 
     return { team: chosen.team, nextBid: chosen.nextBid, reason: chosen.reason };
 }
 
-// Instant fair-market AI resolution when the host/user skips a player in AI mode
+// Instant fair-market AI resolution when the host/user skips a single player in AI mode
 export function simulateAiInstantResolution(params: {
     aiTeams: TeamCode[];
     player: Player;
@@ -599,7 +589,6 @@ export function simulateAiInstantResolution(params: {
                     (rp.status === 'pending' || rp.status === 'upcoming')
             ).length;
 
-    // Evaluate every AI franchise's true maximum valuation for this player
     const valuations = aiTeams
         .map((team) => {
             const rt = roomTeams.find((x) => x.team === team);
@@ -621,8 +610,11 @@ export function simulateAiInstantResolution(params: {
 
     const startPrice = currentBidder ? Math.max(base, Number(currentBid || base)) : base;
 
-    // Helper: advance official IPL increments until price passes runner-up ceiling
-    const resolveBattlePrice = (floorPrice: number, runnerUpCap: number, winnerCap: number): number => {
+    const resolveBattlePrice = (
+        floorPrice: number,
+        runnerUpCap: number,
+        winnerCap: number
+    ): number => {
         let price = Number(floorPrice.toFixed(2));
         let safety = 0;
         while (price <= runnerUpCap && safety < 250) {
@@ -634,7 +626,6 @@ export function simulateAiInstantResolution(params: {
         return Number(Math.min(winnerCap, price).toFixed(2));
     };
 
-    // Case 1: Nobody has bid yet -> run pure AI market resolution
     if (!currentBidder) {
         if (valuations.length === 0) {
             return { winner: null, finalPrice: 0, reason: 'No AI franchise interested' };
@@ -656,13 +647,11 @@ export function simulateAiInstantResolution(params: {
         };
     }
 
-    // Case 2: A team is already leading -> check if any rival AI franchise outbids them
     const nextOverLeader = Number((startPrice + nextBidIncrement(startPrice)).toFixed(2));
     const challengers = valuations.filter(
         (v) => v.team !== currentBidder && v.maxVal >= nextOverLeader
     );
 
-    // No rival AI wants to outbid current leader -> current leader keeps the player
     if (challengers.length === 0) {
         return {
             winner: currentBidder,
@@ -671,7 +660,6 @@ export function simulateAiInstantResolution(params: {
         };
     }
 
-    // If current leader is also an AI team, let it defend up to its own valuation
     const leaderAi = valuations.find((v) => v.team === currentBidder);
     const contenders = leaderAi ? [leaderAi, ...challengers] : challengers;
     contenders.sort((a, b) => b.maxVal - a.maxVal);
@@ -694,4 +682,108 @@ export function simulateAiInstantResolution(params: {
         finalPrice: battlePrice,
         reason: `${top1.team} won AI bidding war over ${top2.team}`,
     };
+}
+
+// Simulate AI teams drafting an entire skipped set dynamically by need, role gaps & ₹120 Cr budget
+export function simulateAiSetResolution(params: {
+    aiTeams: TeamCode[];
+    setPlayers: Player[];
+    roomPlayers: RoomPlayer[];
+    roomTeams: RoomTeam[];
+    playersMap: Record<string, Player>;
+    retention: RetentionRow[];
+    currentLotPid?: string | null;
+    currentBid?: number;
+    currentBidder?: TeamCode | null;
+    remainingPoolAfterSet?: number;
+}): {
+    sales: AiSetSale[];
+    unsoldPids: string[];
+    updatedPurses: Partial<Record<TeamCode, number>>;
+} {
+    const {
+        aiTeams,
+        setPlayers,
+        roomPlayers,
+        roomTeams,
+        playersMap,
+        retention,
+        currentLotPid,
+        currentBid = 0,
+        currentBidder = null,
+        remainingPoolAfterSet = 40,
+    } = params;
+
+    const workingPlayers: RoomPlayer[] = [...roomPlayers];
+    const workingTeams: RoomTeam[] = roomTeams.map((rt) => ({ ...rt }));
+    const workingMap: Record<string, Player> = { ...playersMap };
+    for (const p of setPlayers) {
+        workingMap[String(p.id)] = p;
+    }
+
+    const ordered = [...setPlayers].sort((a, b) => {
+        if (currentLotPid && String(a.id) === String(currentLotPid)) return -1;
+        if (currentLotPid && String(b.id) === String(currentLotPid)) return 1;
+        return Number(b.rating ?? 78) - Number(a.rating ?? 78);
+    });
+
+    const sales: AiSetSale[] = [];
+    const unsoldPids: string[] = [];
+    const touchedTeams = new Set<TeamCode>();
+
+    for (let i = 0; i < ordered.length; i++) {
+        const pl = ordered[i];
+        const pidStr = String(pl.id);
+        const isLiveLot = Boolean(currentLotPid && pidStr === String(currentLotPid));
+        const remCount = remainingPoolAfterSet + (ordered.length - i - 1);
+
+        const res = simulateAiInstantResolution({
+            aiTeams,
+            player: pl,
+            roomPlayers: workingPlayers,
+            roomTeams: workingTeams,
+            playersMap: workingMap,
+            retention,
+            currentBid: isLiveLot ? currentBid : resolveBasePriceCr(pl),
+            currentBidder: isLiveLot ? currentBidder : null,
+            remainingPlayersCount: remCount,
+        });
+
+        if (res.winner && res.finalPrice > 0) {
+            sales.push({
+                pid: pidStr,
+                player: pl,
+                team: res.winner,
+                price: res.finalPrice,
+                reason: res.reason,
+            });
+            touchedTeams.add(res.winner);
+
+            workingPlayers.push({
+                room_code: 'sim',
+                pid: pl.id,
+                player_id: pidStr,
+                team: res.winner,
+                price: res.finalPrice,
+                sold_price: res.finalPrice,
+                status: 'sold',
+                is_retained: false,
+            } as RoomPlayer);
+
+            const wt = workingTeams.find((t) => t.team === res.winner);
+            if (wt) {
+                wt.purse = Math.max(0, Number((Number(wt.purse) - res.finalPrice).toFixed(2)));
+            }
+        } else {
+            unsoldPids.push(pidStr);
+        }
+    }
+
+    const updatedPurses: Partial<Record<TeamCode, number>> = {};
+    touchedTeams.forEach((team) => {
+        const wt = workingTeams.find((t) => t.team === team);
+        if (wt) updatedPurses[team] = Number(wt.purse);
+    });
+
+    return { sales, unsoldPids, updatedPurses };
 }

@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 :root {
-    --bg-canvas: #040d21;
-    --bg-mid: #071636;
-    --bg-top: #0b2252;
-    --surface-1: rgba(8, 22, 54, 0.94);
-    --surface-2: rgba(5, 14, 36, 0.97);
-    --surface-elevated: rgba(11, 29, 68, 0.96);
-    --surface-soft: rgba(13, 34, 78, 0.84);
+    --bg-canvas: #030a1a;
+    --bg-mid: #061433;
+    --bg-top: #0b2357;
+    --surface-1: rgba(8, 23, 56, 0.92);
+    --surface-2: rgba(4, 13, 34, 0.97);
+    --surface-elevated: rgba(11, 31, 74, 0.95);
+    --surface-soft: rgba(12, 34, 80, 0.84);
     --text-main: #f8fafc;
     --text-muted: #93afd6;
     --gold: #f5c542;
@@ -16,24 +16,25 @@
     --live-red: #ef4444;
     --emerald: #10b981;
     --border-subtle: rgba(56, 152, 255, 0.28);
-    --border-hud: rgba(0, 184, 255, 0.45);
-    --border-gold: rgba(245, 197, 66, 0.6);
-    --grid-line: rgba(56, 189, 248, 0.06);
+    --border-hud: rgba(0, 184, 255, 0.48);
+    --border-gold: rgba(245, 197, 66, 0.62);
+    --grid-line: rgba(56, 189, 248, 0.07);
     --jcol: #00b8ff;
     --jcol-glow: rgba(0, 184, 255, 0.25);
 }
 
 html[data-theme="cyber"] {
-    --bg-top: #081e30;
-    --bg-mid: #040a16;
-    --bg-canvas: #02050b;
-    --surface-1: #08101f;
-    --surface-2: #040812;
-    --surface-soft: #0f1d36;
+    --bg-top: #091f36;
+    --bg-mid: #040a18;
+    --bg-canvas: #02050c;
+    --surface-1: rgba(8, 17, 36, 0.94);
+    --surface-2: rgba(4, 8, 18, 0.98);
+    --surface-elevated: rgba(11, 24, 52, 0.96);
+    --surface-soft: rgba(15, 29, 58, 0.88);
     --gold: #22d3ee;
     --gold-bright: #67e8f9;
-    --border-hud: rgba(34, 211, 238, 0.4);
-    --border-gold: rgba(34, 211, 238, 0.65);
+    --border-hud: rgba(34, 211, 238, 0.45);
+    --border-gold: rgba(34, 211, 238, 0.68);
 }
 
 html[data-theme="light"] {
@@ -42,7 +43,7 @@ html[data-theme="light"] {
     --bg-canvas: #f8fafc;
     --surface-1: #ffffff;
     --surface-2: #f4f7fb;
-    --surface-elevated: #e8eef7;
+    --surface-elevated: #eaf0f9;
     --surface-soft: #e2e8f0;
     --text-main: #0f172a;
     --text-muted: #475569;
@@ -75,8 +76,8 @@ body {
     font-family: "Inter", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     background-color: var(--bg-canvas);
-    /* IPL Studio Navy Backdrop + Diagonal Electric Cyan Sweeps */
-    background-image: linear-gradient(128deg, transparent 0%, transparent 72%, rgba(0, 184, 255, 0.14) 72.2%, rgba(0, 184, 255, 0.24) 79%, transparent 79.2%), linear-gradient(128deg, transparent 0%, transparent 82%, rgba(0, 150, 255, 0.22) 82.2%, rgba(0, 184, 255, 0.08) 92%, transparent 92.2%), linear-gradient(312deg, transparent 0%, transparent 76%, rgba(0, 184, 255, 0.16) 76.2%, rgba(0, 132, 255, 0.28) 84%, transparent 84.2%), radial-gradient(ellipse 80% 50% at 50% 0%, rgba(14, 58, 138, 0.55), transparent 70%), linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 45%, var(--bg-canvas) 100%);
+    /* IPL Studio Navy Backdrop + Diagonal Electric Cyan & Gold Sweeps */
+    background-image: linear-gradient(128deg, transparent 0%, transparent 72%, rgba(0, 184, 255, 0.14) 72.2%, rgba(0, 184, 255, 0.24) 79%, transparent 79.2%), linear-gradient(128deg, transparent 0%, transparent 82%, rgba(0, 150, 255, 0.22) 82.2%, rgba(0, 184, 255, 0.08) 92%, transparent 92.2%), linear-gradient(312deg, transparent 0%, transparent 76%, rgba(0, 184, 255, 0.16) 76.2%, rgba(0, 132, 255, 0.26) 84%, transparent 84.2%), radial-gradient(ellipse 80% 45% at 50% -5%, rgba(14, 65, 160, 0.62), transparent 72%), radial-gradient(ellipse 50% 30% at 85% 5%, rgba(245, 197, 66, 0.12), transparent 68%), linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 45%, var(--bg-canvas) 100%);
     background-attachment: fixed;
     overscroll-behavior-y: contain;
 }
@@ -92,28 +93,31 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
-/* ==================== BROADCAST PANELS ==================== */
+/* ==================== BROADCAST GLASS PANELS ==================== */
 .app-card,
 .hud-panel,
 .ipl-panel {
     position: relative;
     background: linear-gradient(180deg, var(--surface-1) 0%, var(--surface-2) 100%);
     border: 1px solid var(--border-subtle);
-    border-radius: 3px;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    border-radius: 4px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(10px);
 }
 
 .app-card-accent,
 .hud-panel-gold,
 .ipl-panel-accent {
     position: relative;
-    background: linear-gradient(180deg, var(--surface-elevated) 0%, var(--surface-2) 100%);
+    background: linear-gradient(168deg, var(--surface-elevated) 0%, var(--surface-2) 100%);
     border: 1px solid var(--border-hud);
-    border-radius: 3px;
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+    border-top: 2px solid var(--gold);
+    border-radius: 4px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56), 0 0 24px rgba(0, 184, 255, 0.12), inset 0 1px 0 rgba(245, 197, 66, 0.24);
+    backdrop-filter: blur(12px);
 }
 
-/* Slanted Broadcast Tags (Matches IPL AUCTION / ROUND 1 / BID HISTORY Ribbons) */
+/* Slanted Broadcast Ribbons */
 .ipl-skew-right {
     clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%);
 }
@@ -129,7 +133,7 @@ body {
 /* Subtle Portrait Grid Backdrop behind Player Headshots */
 .portrait-grid {
     background-color: #06132b;
-    background-image: linear-gradient(rgba(0, 184, 255, 0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 184, 255, 0.08) 1px, transparent 1px);
+    background-image: linear-gradient(rgba(0, 184, 255, 0.09) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 184, 255, 0.09) 1px, transparent 1px);
     background-size: 16px 16px;
 }
 
@@ -142,7 +146,7 @@ body {
     position: absolute;
     top: 0;
     left: 0;
-    width: 140px;
+    width: 150px;
     height: 2px;
     background: linear-gradient(90deg, var(--cyan), var(--gold), transparent);
     pointer-events: none;
@@ -152,35 +156,36 @@ body {
 .hud-tile {
     background: var(--surface-soft);
     border: 1px solid var(--border-subtle);
-    border-radius: 3px;
-    transition: border-color 0.14s ease, background-color 0.14s ease;
+    border-radius: 4px;
+    transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
 }
 
     .app-soft:hover,
     .hud-tile:hover {
         border-color: var(--border-hud);
-        background: rgba(19, 48, 104, 0.9);
+        background: rgba(19, 48, 104, 0.92);
     }
 
 /* ==================== BROADCAST ACTION BUTTONS ==================== */
 .paddle-btn {
-    background: linear-gradient(180deg, #f8d25c 0%, #e0a620 100%);
+    background: linear-gradient(180deg, #ffdb63 0%, #f5c542 48%, #d99b0b 100%);
     color: #041024;
-    border: 1px solid #fde68a;
-    border-radius: 3px;
+    border: 1px solid #fef08a;
+    border-radius: 4px;
     font-weight: 900;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
-    box-shadow: 0 6px 20px -4px rgba(245, 197, 66, 0.5);
-    transition: filter 0.12s ease, transform 0.08s ease;
+    box-shadow: 0 6px 20px -4px rgba(245, 197, 66, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    transition: filter 0.12s ease, transform 0.08s ease, box-shadow 0.14s ease;
 }
 
     .paddle-btn:hover:not(:disabled) {
         filter: brightness(1.07);
+        box-shadow: 0 8px 24px -2px rgba(245, 197, 66, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.75);
     }
 
     .paddle-btn:active:not(:disabled) {
-        transform: translateY(1px) scale(0.99);
+        transform: translateY(1px) scale(0.985);
     }
 
     .paddle-btn:disabled {
@@ -192,24 +197,48 @@ body {
     }
 
 .hud-btn-secondary {
-    background: rgba(9, 25, 60, 0.9);
-    border: 1px solid rgba(56, 152, 255, 0.3);
+    background: linear-gradient(180deg, rgba(13, 35, 82, 0.92) 0%, rgba(6, 18, 46, 0.96) 100%);
+    border: 1px solid rgba(56, 152, 255, 0.34);
     color: #e2e8f0;
-    border-radius: 3px;
+    border-radius: 4px;
     font-weight: 800;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    transition: border-color 0.14s ease, background-color 0.14s ease;
+    transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.1s ease;
 }
 
     .hud-btn-secondary:hover:not(:disabled) {
         border-color: var(--cyan);
-        background: rgba(15, 42, 96, 0.95);
+        background: rgba(16, 46, 108, 0.98);
+        color: #ffffff;
+    }
+
+    .hud-btn-secondary:active:not(:disabled) {
+        transform: scale(0.975);
     }
 
     .hud-btn-secondary:disabled {
         opacity: 0.4;
         cursor: not-allowed;
+    }
+
+/* ==================== SCROLLBARS ==================== */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: rgba(3, 11, 28, 0.75);
+}
+
+::-webkit-scrollbar-thumb {
+    background: rgba(56, 152, 255, 0.38);
+    border-radius: 3px;
+}
+
+    ::-webkit-scrollbar-thumb:hover {
+        background: rgba(0, 184, 255, 0.78);
     }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -220,6 +249,7 @@ body {
     scrollbar-width: none;
 }
 
+/* ==================== LIVE BROADCAST ANIMATIONS ==================== */
 @keyframes liveBeacon {
     0%, 100% {
         opacity: 1;
@@ -248,7 +278,8 @@ body {
     }
 }
 
-.timer-urgent {
+.timer-urgent,
+.timer-urgent span {
     animation: timerUrgent 0.42s ease-in-out infinite;
 }
 
@@ -270,7 +301,7 @@ body {
 @keyframes stampSlam {
     0% {
         opacity: 0;
-        transform: scale(1.14);
+        transform: scale(1.12);
     }
 
     100% {
