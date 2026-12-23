@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
     AlertTriangle,
+    Bot,
     Clock,
     FastForward,
     Flame,
@@ -11,11 +12,15 @@ import {
     Pause,
     Plane,
     Radio,
+    RotateCcw,
+    SkipForward,
     Trophy,
     Users,
+    XCircle,
     Zap,
 } from 'lucide-react';
 import { audio } from '../lib/audio';
+import { buildSquadAdvice } from '../lib/squadAdvisor';
 import {
     getActivePlan,
     getCapHit,
@@ -110,9 +115,7 @@ function MidJoinPicker() {
                         MID-AUCTION TAKEOVER
                     </span>
                     <span className="text-xs font-extrabold text-white uppercase">
-                        {isAiRoom
-                            ? 'Claim an Active AI Franchise'
-                            : 'Select an Open Franchise'}
+                        {isAiRoom ? 'Claim an Active AI Franchise' : 'Select an Open Franchise'}
                     </span>
                 </div>
                 <span className="font-mono text-[10px] text-[var(--text-muted)]">
@@ -159,7 +162,7 @@ function MidJoinPicker() {
     );
 }
 
-// ==================== LATE RETENTION CARD (SOLD / AUCTIONED DISABLED) ====================
+// ==================== LATE RETENTION CARD ====================
 function LateRetentionCard() {
     const room = useAuctionStore((s) => s.room);
     const playersMap = useAuctionStore((s) => s.playersMap);
@@ -200,7 +203,6 @@ function LateRetentionCard() {
         return null;
     }
 
-    // Deduplicate franchise players by name; disable any player already sold, live, unsold, or retained elsewhere
     const seenNames = new Set<string>();
     const teamRoster = Object.values(playersMap)
         .filter((p) => {
@@ -478,7 +480,9 @@ export function LiveStage() {
     const retention = useAuctionStore((s) => s.retention);
     const watchlist = useAuctionStore((s) => s.watchlist);
     const watchMax = useAuctionStore((s) => s.watchMax);
+    const autoBidEnabled = useAuctionStore((s) => s.autoBidEnabled ?? {});
     const lotBids = useAuctionStore((s) => s.lotBids);
+    const passedTeams = useAuctionStore((s) => s.passedTeams);
     const isBidding = useAuctionStore((s) => s.isBidding);
     const selectedRetPlan = useAuctionStore((s) => s.selectedRetPlan);
 
@@ -487,18 +491,26 @@ export function LiveStage() {
     const isHost = useAuctionStore((s) => s.isHost);
     const isTeamAi = useAuctionStore((s) => s.isTeamAi);
     const placeBid = useAuctionStore((s) => s.placeBid);
+    const passLot = useAuctionStore((s) => s.passLot);
+    const skipPlayer = useAuctionStore((s) => s.skipPlayer);
     const skipSet = useAuctionStore((s) => s.skipSet);
+    const setProxyBid = useAuctionStore((s) => s.setProxyBid);
+    const startAcceleratedRound = useAuctionStore((s) => s.startAcceleratedRound);
+    const pushToast = useAuctionStore((s) => s.pushToast);
     const setModalOpen = useAuctionStore((s) => s.setModalOpen);
     const setActiveTab = useAuctionStore((s) => s.setActiveTab);
 
+    const [skippingLot, setSkippingLot] = useState(false);
     const [skippingSet, setSkippingSet] = useState(false);
+    const [proxyInput, setProxyInput] = useState('');
+    const [selectedUnsoldIds, setSelectedUnsoldIds] = useState<string[]>([]);
+    const [launchingAccel, setLaunchingAccel] = useState(false);
     const [franchiseModal, setFranchiseModal] = useState<{
         open: boolean;
         team: TeamCode | null;
         mode: 'overview' | 'squad';
     }>({ open: false, team: null, mode: 'overview' });
 
-    // 60 FPS Timer Refs (zero React re-renders per frame)
     const timerTextRef = useRef<HTMLSpanElement>(null);
     const timerBoxRef = useRef<HTMLDivElement>(null);
     const progressBarRef = useRef<HTMLDivElement>(null);
@@ -509,6 +521,7 @@ export function LiveStage() {
     const lastShownMsRef = useRef(0);
     const lastTickSecRef = useRef<number | null>(null);
 
+    // 60 FPS Countdown Loop
     useEffect(() => {
         let rafId = 0;
 
@@ -600,14 +613,112 @@ export function LiveStage() {
         return () => cancelAnimationFrame(rafId);
     }, []);
 
-    // Desktop keyboard shortcuts (Space = Bid, F = Franchises, U = Upcoming Pool)
+    // Sync Proxy Input when lot changes
+    useEffect(() => {
+        const curPid = room?.cur ? String(room.cur) : '';
+        if (!curPid) {
+            setProxyInput('');
+            return;
+        }
+        const savedCap = Number(watchMax[curPid] || 0);
+        if (savedCap > 0) {
+            setProxyInput(savedCap.toFixed(2));
+        } else {
+            const p = playersMap[curPid];
+            const base = p ? resolveBasePriceCr(p) : 0.5;
+            setProxyInput(Math.max(base + 2, 4).toFixed(2));
+        }
+    }, [room?.cur, watchMax, playersMap]);
+
+    // Phase 2: Hands-Free Proxy Auto-Bid Execution Loop
+    useEffect(() => {
+        if (!room || room.status !== 'live' || !room.cur || room.rtm_on) return;
+        const myTeamCode = getMyTeam();
+        if (!myTeamCode || room.bidder === myTeamCode || isBidding) return;
+        if (passedTeams.includes(myTeamCode)) return;
+
+        const pidStr = String(room.cur);
+        if (!autoBidEnabled[pidStr]) return;
+
+        const pl = playersMap[pidStr];
+        if (!pl) return;
+
+        const cap = Number(watchMax[pidStr] || 0);
+        if (cap <= 0) return;
+
+        const baseAmt = resolveBasePriceCr(pl);
+        const requiredBid = room.bidder
+            ? Number((Number(room.bid) + nextBidIncrement(Number(room.bid))).toFixed(2))
+            : baseAmt;
+        const myPurseNow = getTeamPurse(myTeamCode);
+        const counts = getTeamCounts(roomPlayers, playersMap, myTeamCode, retention);
+        const isOs =
+            Boolean(pl.is_overseas) ||
+            Boolean(pl.country && pl.country.toLowerCase() !== 'india');
+
+        if (counts.total >= 25 || (isOs && counts.os >= 8) || requiredBid > myPurseNow) {
+            setProxyBid(pidStr, cap, false);
+            pushToast(`Auto-bid paused for ${pl.name} (purse or squad limit reached)`, 'warn');
+            return;
+        }
+
+        if (requiredBid > cap) {
+            setProxyBid(pidStr, cap, false);
+            pushToast(
+                `Auto-bid stopped: ${pl.name} passed your ${formatCr(cap)} ceiling`,
+                'warn'
+            );
+            return;
+        }
+
+        const t = setTimeout(() => {
+            const latest = useAuctionStore.getState();
+            if (
+                latest.room?.status === 'live' &&
+                String(latest.room?.cur ?? '') === pidStr &&
+                latest.room?.bidder !== myTeamCode &&
+                latest.autoBidEnabled?.[pidStr] &&
+                !latest.isBidding
+            ) {
+                void latest.placeBid();
+            }
+        }, 420);
+
+        return () => clearTimeout(t);
+    }, [
+        room?.cur,
+        room?.bid,
+        room?.bidder,
+        room?.status,
+        room?.rtm_on,
+        autoBidEnabled,
+        watchMax,
+        isBidding,
+        passedTeams,
+        playersMap,
+        roomPlayers,
+        retention,
+        getMyTeam,
+        getTeamPurse,
+        setProxyBid,
+        pushToast,
+    ]);
+
+    // Desktop keyboard shortcuts (Space = Bid, P = Pass, F = Franchises, U = Upcoming Pool)
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             const tag = (e.target as HTMLElement | null)?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            const st = useAuctionStore.getState();
+            const mt = st.getMyTeam();
+            const alreadyPassed = Boolean(mt && st.passedTeams.includes(mt));
+
             if (e.code === 'Space' && !franchiseModal.open) {
                 e.preventDefault();
-                void placeBid();
+                if (!alreadyPassed) void placeBid();
+            } else if (e.key.toLowerCase() === 'p' && !franchiseModal.open) {
+                e.preventDefault();
+                if (!alreadyPassed) void passLot();
             } else if (e.key.toLowerCase() === 'f') {
                 setFranchiseModal((cur) => ({
                     open: !cur.open,
@@ -620,7 +731,7 @@ export function LiveStage() {
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [franchiseModal.open, placeBid, getMyTeam, setModalOpen]);
+    }, [franchiseModal.open, placeBid, passLot, getMyTeam, setModalOpen]);
 
     const franchiseOverviewList = useMemo<FranchiseOverviewData[]>(() => {
         return TEAMS.map((team) => ({
@@ -636,6 +747,22 @@ export function LiveStage() {
             })),
         }));
     }, [room, roomTeams, roomPlayers, playersMap, retention, selectedRetPlan, getTeamPurse, isTeamAi]);
+
+    // Deduplicated unsold stars for Phase 2 Accelerated Round
+    const unsoldStars = useMemo(() => {
+        const seenNames = new Set<string>();
+        const list: Player[] = [];
+        for (const rp of roomPlayers) {
+            if (rp.status !== 'unsold' || rp.is_retained || Boolean(rp.team)) continue;
+            const pl = playersMap[String(rp.pid ?? rp.player_id)];
+            if (!pl) continue;
+            const nKey = normalizePlayerName(pl.name);
+            if (!nKey || seenNames.has(nKey)) continue;
+            seenNames.add(nKey);
+            list.push(pl);
+        }
+        return list.sort((a, b) => Number(b.rating ?? 78) - Number(a.rating ?? 78));
+    }, [roomPlayers, playersMap]);
 
     if (!room) return null;
 
@@ -653,17 +780,24 @@ export function LiveStage() {
         ...Object.values(playersMap).map((p) => resolveSetNumber(p))
     );
 
+    // ==================== AUCTION ENDED + ACCELERATED UNSOLD ROUND DESK ====================
     if (room.status === 'ended') {
+        const toggleUnsoldSelection = (pidStr: string) => {
+            setSelectedUnsoldIds((prev) =>
+                prev.includes(pidStr) ? prev.filter((x) => x !== pidStr) : [...prev, pidStr]
+            );
+        };
+
         return (
-            <div className="mx-auto max-w-4xl py-6">
+            <div className="mx-auto max-w-4xl space-y-4 py-6 pb-16">
                 <div className="ipl-panel-accent space-y-4 p-8 text-center">
                     <Trophy className="mx-auto h-12 w-12 text-[#f5c542]" />
                     <div className="font-broadcast text-5xl leading-none font-bold text-white">
                         AUCTION <span className="text-[#f5c542]">CONCLUDED</span>
                     </div>
                     <p className="mx-auto max-w-md text-xs text-[var(--text-muted)]">
-                        All sets are complete. Review final franchise rosters, build your Playing
-                        XI, or simulate the season.
+                        All sets are complete. Review final franchise rosters, launch an
+                        Accelerated Unsold Round for missed stars, or simulate the season.
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
                         <button
@@ -689,15 +823,130 @@ export function LiveStage() {
                     </div>
                 </div>
 
+                {/* PHASE 2: ACCELERATED UNSOLD ROUND LAUNCHER */}
+                {unsoldStars.length > 0 && (
+                    <div className="ipl-panel-accent space-y-3 p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 pb-2.5">
+                            <div>
+                                <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-black tracking-widest text-[#f5c542] uppercase">
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    OPTIONAL FINALE — ACCELERATED UNSOLD ROUND
+                                </div>
+                                <div className="mt-0.5 text-xs text-[var(--text-muted)]">
+                                    {unsoldStars.length} unsold players available to bring back at
+                                    base price.
+                                </div>
+                            </div>
+
+                            {isHost() && (
+                                <div className="flex flex-wrap gap-1.5 font-mono text-[10px] font-black">
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setSelectedUnsoldIds(
+                                                unsoldStars.slice(0, 15).map((p) => String(p.id))
+                                            )
+                                        }
+                                        className="hud-btn-secondary px-2.5 py-1.5 text-[#00b8ff]"
+                                    >
+                                        TOP 15
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setSelectedUnsoldIds(
+                                                unsoldStars.map((p) => String(p.id))
+                                            )
+                                        }
+                                        className="hud-btn-secondary px-2.5 py-1.5 text-[#f5c542]"
+                                    >
+                                        ALL ({unsoldStars.length})
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedUnsoldIds([])}
+                                        className="hud-btn-secondary px-2.5 py-1.5"
+                                    >
+                                        CLEAR
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        {isHost() ? (
+                            <>
+                                <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                                    {unsoldStars.slice(0, 80).map((p) => {
+                                        const pidStr = String(p.id);
+                                        const picked = selectedUnsoldIds.includes(pidStr);
+                                        return (
+                                            <button
+                                                key={pidStr}
+                                                type="button"
+                                                onClick={() => {
+                                                    audio.click();
+                                                    toggleUnsoldSelection(pidStr);
+                                                }}
+                                                className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] font-bold transition ${picked
+                                                        ? 'border-[#f5c542] bg-[#f5c542]/20 text-[#ffe07d]'
+                                                        : 'border-[#3898ff]/30 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
+                                                    }`}
+                                            >
+                                                {picked ? '✓ ' : '+ '}
+                                                {p.name}{' '}
+                                                <span className="text-[9px] text-[#00b8ff]">
+                                                    ({p.rating ?? 80})
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                <button
+                                    type="button"
+                                    disabled={launchingAccel}
+                                    onClick={async () => {
+                                        setLaunchingAccel(true);
+                                        try {
+                                            audio.click();
+                                            const idsToRun =
+                                                selectedUnsoldIds.length > 0
+                                                    ? selectedUnsoldIds
+                                                    : unsoldStars
+                                                        .slice(0, 15)
+                                                        .map((p) => String(p.id));
+                                            await startAcceleratedRound(idsToRun);
+                                            setSelectedUnsoldIds([]);
+                                        } finally {
+                                            setLaunchingAccel(false);
+                                        }
+                                    }}
+                                    className="paddle-btn flex w-full items-center justify-center gap-2 py-3 text-xs"
+                                >
+                                    <RotateCcw className="h-4 w-4" />
+                                    {launchingAccel
+                                        ? 'LAUNCHING ACCELERATED ROUND...'
+                                        : selectedUnsoldIds.length > 0
+                                            ? `LAUNCH ACCELERATED ROUND (${selectedUnsoldIds.length} NOMINATED)`
+                                            : `LAUNCH ACCELERATED ROUND (TOP ${Math.min(15, unsoldStars.length)} UNSOLD)`}
+                                </button>
+                            </>
+                        ) : (
+                            <p className="font-mono text-[11px] text-slate-300">
+                                Waiting on the room host to launch an Accelerated Unsold Round or
+                                finalize squads.
+                            </p>
+                        )}
+                    </div>
+                )}
+
                 {franchiseModal.open && (
                     <FranchiseOverviewModal
                         franchises={franchiseOverviewList}
                         myTeam={myTeam}
                         initialTeam={franchiseModal.team}
                         initialMode={franchiseModal.mode}
-                        onClose={() =>
-                            setFranchiseModal((s) => ({ ...s, open: false }))
-                        }
+                        onClose={() => setFranchiseModal((s) => ({ ...s, open: false }))}
                     />
                 )}
             </div>
@@ -713,8 +962,10 @@ export function LiveStage() {
     const jumpOneBid = Number((Math.max(curVal, nextBid) + 1).toFixed(2));
     const leadingCol = room.bidder ? TEAM_COLORS[room.bidder] : '#f5c542';
     const isLeading = Boolean(myTeam && room.bidder === myTeam);
-    const watched = Boolean(player && watchlist[String(player.id)]);
-    const wLimit = player ? Number(watchMax[String(player.id)] || 0) : 0;
+    const curPidStr = player ? String(player.id) : '';
+    const watched = Boolean(curPidStr && watchlist[curPidStr]);
+    const wLimit = curPidStr ? Number(watchMax[curPidStr] || 0) : 0;
+    const proxyArmed = Boolean(curPidStr && autoBidEnabled[curPidStr]);
     const overLimit = watched && wLimit > 0 && curVal > wLimit;
     const isWar = Boolean(room.bidder) && (Number(room.bid) >= 10 || lotBids.length >= 6);
 
@@ -741,6 +992,16 @@ export function LiveStage() {
     );
     const squadFull = Boolean(myCounts && myCounts.total >= 25);
     const osFull = Boolean(isPlayerOs && myCounts && myCounts.os >= 8);
+    const hasPassed = Boolean(myTeam && passedTeams.includes(myTeam));
+    const squadAdvice = myTeam && myCounts ? buildSquadAdvice(myCounts, myPurse) : null;
+
+    const passDisabled =
+        !player ||
+        !myTeam ||
+        room.status !== 'live' ||
+        isLeading ||
+        Boolean(room.rtm_on) ||
+        hasPassed;
 
     const btnDisabled =
         !player ||
@@ -748,6 +1009,7 @@ export function LiveStage() {
         !myTeam ||
         room.status !== 'live' ||
         isLeading ||
+        hasPassed ||
         Boolean(room.rtm_on) ||
         squadFull ||
         osFull ||
@@ -764,15 +1026,17 @@ export function LiveStage() {
                     ? 'NEXT LOT...'
                     : isLeading
                         ? 'LEADING BID'
-                        : squadFull
-                            ? 'SQUAD FULL (25)'
-                            : osFull
-                                ? 'OVERSEAS FULL (8)'
-                                : isBidding
-                                    ? 'BIDDING...'
-                                    : myPurse < nextBid
-                                        ? 'LOW PURSE'
-                                        : `BID ${formatCr(nextBid)}`;
+                        : hasPassed
+                            ? 'PASSED — WAITING'
+                            : squadFull
+                                ? 'SQUAD FULL (25)'
+                                : osFull
+                                    ? 'OVERSEAS FULL (8)'
+                                    : isBidding
+                                        ? 'BIDDING...'
+                                        : myPurse < nextBid
+                                            ? 'LOW PURSE'
+                                            : `BID ${formatCr(nextBid)}`;
 
     const myRtmTurn =
         Boolean(room.rtm_on) &&
@@ -791,8 +1055,8 @@ export function LiveStage() {
     const origRtm = origTeam ? getTeamRtm(roomTeams, origTeam, retention, activePlan) : 0;
 
     return (
-        <div className="mx-auto max-w-6xl space-y-2.5 pb-24">
-            {/* TOP BROADCAST MASTHEAD (IPL AUCTION + YOUR FRANCHISE) */}
+        <div className="mx-auto max-w-6xl space-y-2.5 pb-32">
+            {/* TOP BROADCAST MASTHEAD */}
             <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="flex items-center gap-2">
                     <span className="font-broadcast text-3xl leading-none font-bold italic text-white">
@@ -829,11 +1093,11 @@ export function LiveStage() {
                 )}
             </div>
 
-            {/* SUB-HEADER TELEMETRY STRIP (ROUND / SET / LOT / REMAINING / ON THE BLOCK) */}
+            {/* SUB-HEADER TELEMETRY STRIP */}
             <div className="ipl-panel flex flex-wrap items-center justify-between gap-2 overflow-hidden pr-3 text-[11px]">
                 <div className="flex flex-wrap items-center gap-3">
                     <span className="ipl-skew-right bg-[#00b8ff] px-3.5 py-1.5 font-mono text-[11px] font-black tracking-wider text-[#041024] uppercase">
-                        ROUND 1 — {(player?.set_name || `SET ${setOrder}`).toUpperCase()}
+                        {(player?.set_name || `SET ${setOrder}`).toUpperCase()}
                     </span>
                     <span className="font-mono font-bold text-slate-200">
                         Set {setOrder} of {totalSetsCount}
@@ -856,12 +1120,11 @@ export function LiveStage() {
             <MidJoinPicker />
             <LateRetentionCard />
 
-            {/* MAIN TWO-COLUMN BROADCAST GRID (LEFT: PLAYER + BID + HISTORY | RIGHT: FRANCHISES) */}
+            {/* MAIN TWO-COLUMN BROADCAST GRID */}
             <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
                 {/* LEFT STAGE COLUMN (8 COLS) */}
                 <div className="space-y-3 lg:col-span-8">
                     {!player ? (
-                        /* SOLD / UNSOLD TRANSITION PLATE */
                         <motion.div
                             key={`${room.res_kind}_${room.res_pid}`}
                             initial={{ scale: 0.96, opacity: 0 }}
@@ -951,10 +1214,10 @@ export function LiveStage() {
                         </motion.div>
                     ) : (
                         <>
-                            {/* 1. PLAYER SPOTLIGHT CARD (PHOTO + NAME + RATINGS) */}
+                            {/* 1. PLAYER SPOTLIGHT CARD */}
                             <AnimatePresence mode="wait">
                                 <motion.div
-                                    key={String(player.id)}
+                                    key={curPidStr}
                                     initial={{ opacity: 0, y: 8 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     exit={{ opacity: 0, y: -6 }}
@@ -977,14 +1240,12 @@ export function LiveStage() {
                                     )}
 
                                     <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch">
-                                        {/* LEFT: PLAYER PHOTO PORTRAIT */}
                                         <PlayerPhoto
                                             player={player}
                                             teamAccent={room.bidder ? leadingCol : undefined}
                                             className="mx-auto h-44 w-44 sm:mx-0 sm:h-48 sm:w-44"
                                         />
 
-                                        {/* CENTER: PLAYER IDENTITY */}
                                         <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
                                             <div>
                                                 <div className="flex flex-wrap items-center gap-2">
@@ -1014,7 +1275,6 @@ export function LiveStage() {
                                                 </h2>
                                                 <div className="mt-1.5 h-0.5 w-24 bg-[#00b8ff]" />
 
-                                                {/* YELLOW SLANTED ROLE TAG + OVERSEAS ICON */}
                                                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                                                     <span className="ipl-skew-right bg-[#f5c542] px-3 py-0.5 font-mono text-[11px] font-black tracking-wide text-[#041024] uppercase">
                                                         {player.role}
@@ -1056,7 +1316,6 @@ export function LiveStage() {
                                             </div>
                                         </div>
 
-                                        {/* RIGHT: RATING (OVR) / BAT / BOWL BOX */}
                                         <div className="flex shrink-0 flex-row items-center justify-around rounded-sm border border-[#3898ff]/45 bg-[#051029]/90 px-4 py-3 text-center sm:w-36 sm:flex-col sm:justify-center">
                                             <div>
                                                 <div className="font-mono text-[10px] font-black tracking-wider text-[#f5c542]">
@@ -1144,9 +1403,86 @@ export function LiveStage() {
                                 </div>
                             </div>
 
+                            {/* PHASE 2: PROXY AUTO-BID BAR */}
+                            {myTeam && !room.rtm_on && !hasPassed && (
+                                <div
+                                    className={`ipl-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] ${proxyArmed ? 'border-[#00b8ff] bg-[#07224d]/95' : ''
+                                        }`}
+                                >
+                                    <div className="flex items-center gap-2">
+                                        <Bot
+                                            className={`h-4 w-4 ${proxyArmed ? 'text-[#00b8ff]' : 'text-slate-400'
+                                                }`}
+                                        />
+                                        <span className="font-black text-white uppercase">
+                                            PROXY AUTO-BID
+                                        </span>
+                                        {proxyArmed && wLimit > 0 && (
+                                            <span className="rounded-sm bg-[#00b8ff]/20 px-1.5 py-0.5 text-[9px] font-black text-[#00b8ff]">
+                                                ARMED UP TO {formatCr(wLimit)}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {[2, 5].map((delta) => (
+                                            <button
+                                                key={delta}
+                                                type="button"
+                                                onClick={() => {
+                                                    const val = Math.min(
+                                                        myPurse,
+                                                        Number((Math.max(curVal, nextBid) + delta).toFixed(2))
+                                                    );
+                                                    setProxyInput(val.toFixed(2));
+                                                    if (proxyArmed) setProxyBid(curPidStr, val, true);
+                                                }}
+                                                className="hud-btn-secondary px-2 py-1 text-[10px]"
+                                            >
+                                                +{delta} CR
+                                            </button>
+                                        ))}
+                                        <input
+                                            type="number"
+                                            step={0.5}
+                                            min={baseVal}
+                                            max={myPurse}
+                                            value={proxyInput}
+                                            onChange={(e) => setProxyInput(e.target.value)}
+                                            placeholder="Max Cr"
+                                            className="w-20 rounded-sm border border-[#3898ff]/45 bg-[#040d21] px-2 py-1 tabular-nums text-xs font-black text-[#f5c542] outline-none focus:border-[#00b8ff]"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={squadFull || osFull}
+                                            onClick={() => {
+                                                audio.click();
+                                                const parsed = Number(proxyInput);
+                                                if (proxyArmed) {
+                                                    setProxyBid(curPidStr, parsed || wLimit, false);
+                                                } else {
+                                                    const capVal = Math.min(
+                                                        myPurse,
+                                                        Math.max(nextBid, Number.isFinite(parsed) ? parsed : nextBid)
+                                                    );
+                                                    setProxyInput(capVal.toFixed(2));
+                                                    setProxyBid(curPidStr, capVal, true);
+                                                }
+                                            }}
+                                            className={`rounded-sm px-3 py-1 text-[10px] font-black uppercase transition ${proxyArmed
+                                                    ? 'bg-[#00b8ff] text-[#041024]'
+                                                    : 'border border-[#00b8ff]/55 bg-[#0a2352] text-[#00b8ff] hover:bg-[#00b8ff]/20'
+                                                }`}
+                                        >
+                                            {proxyArmed ? 'AUTO: ON' : 'ARM AUTO'}
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
                             <RtmSheet room={room} />
 
-                            {/* 3. BID HISTORY PANEL (2-COLUMN TAPE) */}
+                            {/* 3. BID HISTORY PANEL */}
                             <div className="ipl-panel overflow-hidden">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 bg-[#07193c] pr-3">
                                     <span className="ipl-skew-right bg-[#f5c542] px-4 py-1 font-mono text-[11px] font-black tracking-wider text-[#041024] uppercase">
@@ -1207,6 +1543,7 @@ export function LiveStage() {
                             const counts = getTeamCounts(roomPlayers, playersMap, t, retention);
                             const isLead = room.bidder === t;
                             const isMine = myTeam === t;
+                            const isOut = passedTeams.includes(t);
 
                             return (
                                 <button
@@ -1220,16 +1557,21 @@ export function LiveStage() {
                                             : isMine
                                                 ? 'bg-[#0b2759]/80 hover:bg-[#0f3473]'
                                                 : 'hover:bg-[#0b214a]/75'
-                                        }`}
+                                        } ${isOut && !isLead ? 'opacity-65' : ''}`}
                                 >
                                     {isMine && (
                                         <span className="absolute top-1 bottom-1 left-0.5 w-1 rounded-full bg-[#f5c542]" />
                                     )}
-                                    <div className="col-span-5 flex items-center gap-2">
+                                    <div className="col-span-5 flex items-center gap-1.5">
                                         <TeamShield team={t} size="sm" />
                                         <span className="font-mono text-xs font-black text-white">
                                             {t}
                                         </span>
+                                        {isOut && !isLead && (
+                                            <span className="rounded-sm bg-rose-500/20 px-1 py-0.5 font-mono text-[8px] font-black text-rose-300">
+                                                OUT
+                                            </span>
+                                        )}
                                     </div>
                                     <span className="col-span-3 text-right font-mono tabular-nums text-xs font-black text-[#f5c542]">
                                         {purse.toFixed(2)} Cr
@@ -1263,7 +1605,7 @@ export function LiveStage() {
 
             {/* URGENT FLOATING RTM SPOTLIGHT BAR */}
             {myRtmTurn && (
-                <div className="fixed right-2.5 bottom-20 left-2.5 z-40 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-sm border border-[#fde68a] bg-gradient-to-r from-[#f5c542] to-orange-500 px-4 py-2.5 text-[#041024] shadow-2xl">
+                <div className="fixed right-2.5 bottom-28 left-2.5 z-40 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-sm border border-[#fde68a] bg-gradient-to-r from-[#f5c542] to-orange-500 px-4 py-2.5 text-[#041024] shadow-2xl">
                     <span className="flex items-center gap-1.5 font-mono text-xs font-black uppercase">
                         <Zap className="h-4 w-4 shrink-0" />
                         {Number(room.rtm_stage || 1) === 1
@@ -1279,8 +1621,33 @@ export function LiveStage() {
                 </div>
             )}
 
-            {/* FIXED BOTTOM BROADCAST COMMAND BAR */}
-            <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+            {/* FIXED BOTTOM BROADCAST COMMAND BAR + LIVE SQUAD ADVISOR */}
+            <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+                {squadAdvice && myTeam && (
+                    <div className="mx-auto mb-1.5 flex max-w-6xl flex-wrap items-center justify-between gap-2 rounded-sm border border-[#3898ff]/25 bg-[#07183b]/90 px-2.5 py-1 font-mono text-[10px]">
+                        <span className="truncate font-bold text-slate-200">
+                            <span className="text-[#00b8ff]">NEED:</span>{' '}
+                            {squadAdvice.needs.length > 0
+                                ? squadAdvice.needs.join(' · ')
+                                : 'BALANCED XI READY'}
+                        </span>
+                        <span className="flex items-center gap-2.5 tabular-nums text-slate-300">
+                            <span>
+                                OS LEFT: <b className="text-white">{squadAdvice.osLeft}</b>
+                            </span>
+                            <span>
+                                SAFE MAX:{' '}
+                                <b className="text-[#f5c542]">{formatCr(squadAdvice.safeMax)}</b>
+                            </span>
+                            {passedTeams.length > 0 && (
+                                <span className="text-rose-300">
+                                    PASSED: <b>{passedTeams.length}</b>
+                                </span>
+                            )}
+                        </span>
+                    </div>
+                )}
+
                 <div className="mx-auto flex max-w-6xl items-center gap-2">
                     <button
                         type="button"
@@ -1295,6 +1662,22 @@ export function LiveStage() {
                     {myTeam && !room.rtm_on && (
                         <button
                             type="button"
+                            disabled={passDisabled}
+                            onClick={() => void passLot()}
+                            title="Opt out of this player (Hotkey: P) to speed up the auction"
+                            className={`hud-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-3 font-mono text-xs ${hasPassed
+                                    ? 'border-rose-500/60 bg-rose-950/60 text-rose-300'
+                                    : 'border-rose-400/45 text-rose-200 hover:border-rose-400'
+                                }`}
+                        >
+                            <XCircle className="h-4 w-4" />
+                            <span>{hasPassed ? 'OUT' : 'PASS'}</span>
+                        </button>
+                    )}
+
+                    {myTeam && !room.rtm_on && (
+                        <button
+                            type="button"
                             disabled={jumpDisabled}
                             onClick={() => void placeBid(jumpOneBid)}
                             className="hud-btn-secondary hidden px-3.5 py-3 font-mono text-xs sm:inline-flex"
@@ -1303,10 +1686,41 @@ export function LiveStage() {
                         </button>
                     )}
 
+                    {isHost() && room.status !== 'lobby' && Boolean(player) && (
+                        <button
+                            type="button"
+                            disabled={skippingLot || skippingSet || Boolean(room.rtm_on)}
+                            onClick={async () => {
+                                setSkippingLot(true);
+                                try {
+                                    audio.click();
+                                    await skipPlayer();
+                                } finally {
+                                    setSkippingLot(false);
+                                }
+                            }}
+                            title={
+                                room.mode === 'ai' || room.ai_enabled
+                                    ? 'Skip player — AI teams automatically bid and sign at real market value'
+                                    : 'Close current lot immediately'
+                            }
+                            className="hud-btn-secondary inline-flex items-center gap-1.5 border-[#00b8ff]/50 px-3 py-3 font-mono text-xs text-[#00b8ff]"
+                        >
+                            <SkipForward className="h-4 w-4" />
+                            <span className="hidden sm:inline">
+                                {skippingLot
+                                    ? 'RESOLVING...'
+                                    : room.mode === 'ai' || room.ai_enabled
+                                        ? 'AI SKIP'
+                                        : 'SKIP LOT'}
+                            </span>
+                        </button>
+                    )}
+
                     {isHost() && room.status !== 'lobby' && (
                         <button
                             type="button"
-                            disabled={skippingSet}
+                            disabled={skippingSet || skippingLot}
                             onClick={async () => {
                                 setSkippingSet(true);
                                 try {

@@ -1,7 +1,13 @@
 import { create } from 'zustand';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { audio } from '../lib/audio';
-import { pickBestAiDecision } from '../lib/aiBrain';
+import {
+    pickBestAiDecision,
+    resolveBasePriceCr,
+    resolveSetNumber,
+    simulateAiInstantResolution,
+} from '../lib/aiBrain';
+import { buildPresetPool, type PoolPreset } from '../lib/squadAdvisor';
 import * as transportLib from '../lib/transport';
 import {
     nextBidIncrement,
@@ -31,6 +37,9 @@ import {
     type ToastKind,
     type Trade,
 } from '../types/auction';
+
+export { resolveBasePriceCr, resolveSetNumber };
+export const resolveBasePrice = resolveBasePriceCr;
 
 const FALLBACK_SUPABASE_URL = 'https://bunbqappmhcuzyyjvrpv.supabase.co';
 const FALLBACK_SUPABASE_KEY = 'sb_publishable_Vk_N_FRdKWzNxrIQnWraOg_t5OJkzs8';
@@ -99,45 +108,6 @@ function getSavedTheme(): string {
         // ignore
     }
     return 'dark';
-}
-
-// Single source of truth for player base prices (always positive Crores, handles Crores & Lakhs)
-export function resolveBasePriceCr(raw?: any): number {
-    if (!raw) return 0.5;
-    const candidates = [raw.base, raw.base_price, raw.bp, raw.basePrice];
-    for (const c of candidates) {
-        if (c === null || c === undefined || c === '') continue;
-        const cleaned = String(c).replace(/[^\d.]/g, '');
-        if (!cleaned) continue;
-        const parsed = Number(cleaned);
-        if (Number.isFinite(parsed) && parsed > 0) {
-            const inCr = parsed >= 20 ? parsed / 100 : parsed;
-            return Number(inCr.toFixed(2));
-        }
-    }
-    return 0.5;
-}
-
-export const resolveBasePrice = resolveBasePriceCr;
-
-// Single source of truth for set grouping (never falls back to individual order_no / idx)
-export function resolveSetNumber(raw?: any): number {
-    const candidates = [raw?.set_order, raw?.set_no, raw?.set_num, raw?.set_id, raw?.set];
-    for (const c of candidates) {
-        if (c === null || c === undefined || c === '') continue;
-        const parsed = Number(c);
-        if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 50) {
-            return Math.floor(parsed);
-        }
-    }
-    const nameMatch = String(raw?.set_name ?? '').match(/\d+/);
-    if (nameMatch) {
-        const fromName = Number(nameMatch[0]);
-        if (Number.isFinite(fromName) && fromName >= 1 && fromName <= 50) {
-            return Math.floor(fromName);
-        }
-    }
-    return 1;
 }
 
 function secureRandomIndex(length: number): number {
@@ -441,7 +411,6 @@ export function rateTeam(
     };
 }
 
-// Check whether a player (by ID or matching name) is blocked from being retained
 export function getRetentionBlockReason(params: {
     pid: number | string;
     myTeam: TeamCode;
@@ -545,7 +514,6 @@ function shuffleArray<T>(items: T[]): T[] {
     return arr;
 }
 
-// Keep sets sequential (Set 1 -> Set 2 -> ... -> Set 14), randomize every player inside each set
 function shufflePlayersWithinSets(catalog: Player[]): Player[] {
     const bySet = new Map<number, Player[]>();
     for (const p of catalog) {
@@ -630,7 +598,24 @@ function normalizeRoom(raw: any): Room {
     };
 }
 
-// Strict deduplication by BOTH pid AND player name so retained, sold, unsold, or duplicate players NEVER repeat
+function extractPassedTeams(
+    chat: ChatMessage[],
+    curPid: number | string | null | undefined
+): TeamCode[] {
+    if (curPid === null || curPid === undefined || curPid === '') return [];
+    const target = String(curPid);
+    const passed = new Set<TeamCode>();
+
+    for (const msg of chat) {
+        const txt = String((msg.text ?? msg.msg) ?? '');
+        const match = txt.match(/^\[PASS #([^\]]+)\]\s+([A-Z]+)\b/);
+        if (match && match[1] === target && TEAMS.includes(match[2] as TeamCode)) {
+            passed.add(match[2] as TeamCode);
+        }
+    }
+    return Array.from(passed);
+}
+
 function getUniquePendingPlayers(
     roomPlayers: RoomPlayer[],
     playersMap: Record<string, Player> = {},
@@ -691,7 +676,6 @@ function getRoomPlayerSetNum(rp: RoomPlayer, playersMap: Record<string, Player>)
     return resolveSetNumber(rp);
 }
 
-// Randomly pick an unpredictable player strictly from the lowest active set until that set finishes
 function pickRandomNextPlayerFromActiveSet(
     roomPlayers: RoomPlayer[],
     playersMap: Record<string, Player>,
@@ -727,7 +711,6 @@ function countRemainingInSet(
     }).length;
 }
 
-// Update ALL matching room_players rows for a player (prevents stray duplicate rows from staying pending)
 async function updateRoomPlayerRow(
     roomCode: string,
     roomPlayers: RoomPlayer[],
@@ -769,6 +752,7 @@ export interface CreateRoomInput {
     roomName?: string;
     mode?: AuctionMode;
     bidSec?: number;
+    poolPreset?: PoolPreset;
 }
 
 export interface TradeDraftState {
@@ -791,6 +775,7 @@ export interface AuctionStore {
     name: string;
     roomName: string;
     mode: AuctionMode;
+    poolPreset: PoolPreset;
     ai_enabled: boolean;
     late_join: boolean;
     bidSec: number;
@@ -838,7 +823,9 @@ export interface AuctionStore {
 
     watchlist: Record<string, boolean>;
     watchMax: Record<string, number>;
+    autoBidEnabled: Record<string, boolean>;
     lotBids: { team: TeamCode; amount: number; ts: number }[];
+    passedTeams: TeamCode[];
     selectedRetPlan: RetentionPlanKey;
     lateRetOpen: boolean;
     latePicks: (number | string)[];
@@ -867,6 +854,7 @@ export interface AuctionStore {
     isTeamAi: (team: TeamCode) => boolean;
 
     setMyName: (name: string) => void;
+    setPoolPreset: (preset: PoolPreset) => void;
     setTab: (tab: NavTab) => void;
     setActiveTab: (tab: NavTab) => void;
     setFeedFilter: (filter: FeedFilter) => void;
@@ -911,6 +899,7 @@ export interface AuctionStore {
     startAuction: () => Promise<void>;
 
     placeBid: (customAmount?: number) => Promise<void>;
+    passLot: () => Promise<void>;
     rtmRaise: (amount?: number) => Promise<void>;
     rtmRespond: (useRtm: boolean) => Promise<void>;
     respondRtm: (useRtm: boolean) => Promise<void>;
@@ -919,6 +908,7 @@ export interface AuctionStore {
     resumeAuction: () => Promise<void>;
     skipPlayer: () => Promise<void>;
     skipSet: () => Promise<void>;
+    startAcceleratedRound: (pids?: (number | string)[]) => Promise<void>;
     nextPlayer: () => Promise<void>;
     sellNow: () => Promise<void>;
     markUnsold: () => Promise<void>;
@@ -930,6 +920,7 @@ export interface AuctionStore {
 
     toggleWatch: (pid: number | string) => void;
     setWatchMaxPrice: (pid: number | string, maxPrice: number) => void;
+    setProxyBid: (pid: number | string, maxPrice: number, enabled: boolean) => void;
     toggleXI: (team: TeamCode, pid: number | string) => void;
     toggleImp: (team: TeamCode, pid: number | string) => void;
     setCaptain: (team: TeamCode, pid: number | string | null) => void;
@@ -962,7 +953,6 @@ let tickingAuction = false;
 let refreshSeq = 0;
 let activeRoomGuard = '';
 
-// Deduplicate catalog by both ID and normalized player name (keep every ID mapped in playersMap for legacy rooms)
 async function loadNormalizedCatalog(): Promise<{
     uniquePlayers: Player[];
     fullMap: Record<string, Player>;
@@ -1017,6 +1007,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
     name: getSavedName(),
     roomName: 'TATA IPL MEGA AUCTION 2027',
     mode: 'ai',
+    poolPreset: 'mega',
     ai_enabled: true,
     late_join: true,
     bidSec: 8,
@@ -1064,7 +1055,9 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
     watchlist: {},
     watchMax: {},
+    autoBidEnabled: {},
     lotBids: [],
+    passedTeams: [],
     selectedRetPlan: '18_14_11',
     lateRetOpen: false,
     latePicks: [],
@@ -1150,6 +1143,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         set({ myName: clean, playerName: clean, name: clean });
     },
 
+    setPoolPreset: (poolPreset) => set({ poolPreset }),
     setTab: (tab) => set({ tab, activeTab: tab }),
     setActiveTab: (tab) => set({ tab, activeTab: tab }),
     setFeedFilter: (feedFilter) => set({ feedFilter }),
@@ -1287,7 +1281,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     .from('room_chat')
                     .select('*')
                     .eq('room_code', targetCode)
-                    .order('created_at', { ascending: true })
+                    .order('created_at', { ascending: false })
                     .limit(120),
                 supabase
                     .from('room_trades')
@@ -1312,12 +1306,15 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         const normRoom = normalizeRoom(roomRes.data);
         const normRp = (rpRes.data ?? []).map(normalizeRoomPlayer);
         const membersList = (memRes.data ?? []) as Member[];
-        const chatList = ((chatRes.data ?? []) as any[]).map((c) => ({
-            ...c,
-            msg: (c.msg ?? c.text) ?? '',
-            text: (c.text ?? c.msg) ?? '',
-            ts: c.ts ?? c.created_at,
-        })) as ChatMessage[];
+        const chatList = ((chatRes.data ?? []) as any[])
+            .slice()
+            .reverse()
+            .map((c) => ({
+                ...c,
+                msg: (c.msg ?? c.text) ?? '',
+                text: (c.text ?? c.msg) ?? '',
+                ts: c.ts ?? c.created_at,
+            })) as ChatMessage[];
 
         if (normRoom.cur && !normRoom.bidder) {
             const curPl = get().playersMap[String(normRoom.cur)];
@@ -1373,11 +1370,14 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 ? normRoom.ret_plan
                 : get().selectedRetPlan;
 
+        const passedTeams = extractPassedTeams(chatList, normRoom.cur);
+
         set({
             code: normRoom.code,
             room: normRoom,
             selectedRetPlan: syncedRetPlan,
             lotBids: nextLotBids,
+            passedTeams,
             members: membersList,
             onlineUids: membersList.filter((m) => !m.removed).map((m) => m.uid),
             roomTeams: (teamRes.data ?? []).map((t: any) => ({
@@ -1503,6 +1503,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         if (!cleanName) throw new Error('Please enter your manager name first');
 
         const chosenMode: AuctionMode = (opts?.mode || state.mode) || 'ai';
+        const chosenPreset: PoolPreset = (opts?.poolPreset || state.poolPreset) || 'mega';
         const isAi = chosenMode === 'ai';
         const chosenBidSec = Number((opts?.bidSec || state.bidSec) || 8);
         const chosenRoomName = (((opts?.roomName || state.roomName) || 'TATA IPL MEGA AUCTION 2027')).trim();
@@ -1571,7 +1572,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     return true;
                 });
 
-                const shuffledCatalog = shufflePlayersWithinSets(deduped);
+                const presetCatalog = buildPresetPool(deduped, chosenPreset);
+                const shuffledCatalog = shufflePlayersWithinSets(presetCatalog);
 
                 const rpRows = shuffledCatalog.map((p, idx) => ({
                     room: newCode,
@@ -1608,7 +1610,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             }
 
             activeRoomGuard = newCode;
-            set({ code: newCode, savedRoomCode: newCode, lotBids: [] });
+            set({ code: newCode, savedRoomCode: newCode, lotBids: [], passedTeams: [] });
             await get().refreshRoom(newCode);
             get().subscribeRoom(newCode);
         } catch (err: any) {
@@ -1695,7 +1697,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             }
 
             activeRoomGuard = cleanCode;
-            set({ code: cleanCode, savedRoomCode: cleanCode, lotBids: [] });
+            set({ code: cleanCode, savedRoomCode: cleanCode, lotBids: [], passedTeams: [] });
             await get().refreshRoom(cleanCode);
             get().subscribeRoom(cleanCode);
         } catch (err: any) {
@@ -1724,6 +1726,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             retention: [],
             retLock: [],
             lotBids: [],
+            passedTeams: [],
             chat: [],
             messages: [],
             trades: [],
@@ -1874,7 +1877,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         const myTeam = get().getMyTeam();
         if (!room || !myTeam) return;
 
-        // Pull fresh room state first so any player sold moments ago is strictly blocked
         await get().refreshRoom(room.code);
         const fresh = get();
         const validPicks: (number | string)[] = [];
@@ -2161,7 +2163,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 );
             }
 
-            // Pick a RANDOM unretained player from Set 1 (lowest active set)
             const firstRp = pickRandomNextPlayerFromActiveSet(roomPlayers, playersMap, retention);
             const firstPl = firstRp ? playersMap[String(firstRp.pid)] : undefined;
             const startBid = resolveBasePriceCr(firstPl);
@@ -2205,7 +2206,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
             if (startErr) throw new Error(startErr.message);
 
-            set({ lotBids: [] });
+            set({ lotBids: [], passedTeams: [] });
             await get().refreshRoom(room.code);
         } catch (err: any) {
             const msg = err?.message || 'Failed to start auction';
@@ -2285,6 +2286,40 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         }
     },
 
+    passLot: async () => {
+        const { room, passedTeams } = get();
+        const myTeam = get().getMyTeam();
+        if (!room || !myTeam || room.status !== 'live' || !room.cur || room.rtm_on) return;
+        if (room.bidder === myTeam) {
+            get().pushToast('You already hold the leading bid on this lot', 'info');
+            return;
+        }
+        if (passedTeams.includes(myTeam)) return;
+
+        const curPid = String(room.cur);
+        audio.click();
+        set((s) => ({
+            passedTeams: s.passedTeams.includes(myTeam)
+                ? s.passedTeams
+                : [...s.passedTeams, myTeam],
+            autoBidEnabled: { ...s.autoBidEnabled, [curPid]: false },
+        }));
+
+        await supabase.from('room_chat').insert({
+            room_code: room.code,
+            uid: 'system',
+            name: 'Auctioneer',
+            team: myTeam,
+            text: `[PASS #${curPid}] ${myTeam} opted out`,
+            is_system: true,
+        });
+
+        await get().refreshRoom(room.code);
+        if (get().isHost()) {
+            await get().tickAuction();
+        }
+    },
+
     rtmRaise: async (amount) => {
         const { room, uid } = get();
         const myTeam = get().getMyTeam();
@@ -2330,7 +2365,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
     tickAuction: async () => {
         if (tickingAuction || advancingLot) return;
-        const { room, uid, playersMap, roomPlayers, roomTeams, retention } = get();
+        const { room, uid, members, passedTeams, playersMap, roomPlayers, roomTeams, retention } = get();
         if (!room || room.status !== 'live' || !activeRoomGuard) return;
 
         tickingAuction = true;
@@ -2351,13 +2386,25 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
             const curPlayer = playersMap[curPid];
             const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
 
+            const activeHumanTeams = Array.from(
+                new Set(
+                    members
+                        .filter((m) => !m.removed && Boolean(m.team))
+                        .map((m) => m.team as TeamCode)
+                )
+            );
+            const nonLeadingHumans = activeHumanTeams.filter((t) => t !== room.bidder);
+            const allHumansPassed =
+                nonLeadingHumans.length > 0 &&
+                nonLeadingHumans.every((t) => passedTeams.includes(t));
+
             if (room.admin === uid && isAiRoom && curPlayer && !room.rtm_on && !advancingLot) {
                 const endsMs = room.ends_at ? Date.parse(String(room.ends_at)) : 0;
                 const leftMs = endsMs - nowMs;
                 const totalMs = Number(room.bid_sec || 8) * 1000;
-                const minElapsed = room.bidder === null ? 250 : 400;
+                const minElapsed = allHumansPassed ? 0 : room.bidder === null ? 250 : 400;
 
-                if (endsMs > 0 && leftMs > 500 && totalMs - leftMs >= minElapsed) {
+                if (endsMs > 0 && leftMs > 400 && totalMs - leftMs >= minElapsed) {
                     const baseAmt = resolveBasePriceCr(curPlayer);
                     const pick = pickBestAiDecision({
                         aiTeams: get().getAiTeams(),
@@ -2393,6 +2440,15 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                         return;
                     }
                 }
+            }
+
+            if (room.admin === uid && allHumansPassed && !room.rtm_on && !advancingLot) {
+                if (room.bidder) {
+                    await get().sellNow();
+                } else {
+                    await get().markUnsold();
+                }
+                return;
             }
 
             if (room.admin === uid && room.ends_at && !room.rtm_on && !advancingLot) {
@@ -2437,11 +2493,112 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         await get().refreshRoom(room.code);
     },
 
+    // Smart AI-mode Skip: simulates fair market AI bidding & awards to the winning AI team (or Unsold)
     skipPlayer: async () => {
-        await get().markUnsold();
+        const { room, uid, roomTeams, roomPlayers, playersMap, retention } = get();
+        if (!room || room.admin !== uid || !room.cur || advancingLot || !activeRoomGuard) return;
+
+        const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
+        if (!isAiRoom) {
+            if (room.bidder) {
+                await get().sellNow();
+            } else {
+                await get().markUnsold();
+            }
+            return;
+        }
+
+        const lotPid = String(room.cur);
+        const curPlayer = playersMap[lotPid];
+        if (!curPlayer) {
+            await get().markUnsold();
+            return;
+        }
+
+        const result = simulateAiInstantResolution({
+            aiTeams: get().getAiTeams(),
+            player: curPlayer,
+            roomPlayers,
+            roomTeams,
+            playersMap,
+            retention,
+            currentBid: Number(room.bid || resolveBasePriceCr(curPlayer)),
+            currentBidder: room.bidder ?? null,
+        });
+
+        if (!result.winner) {
+            await get().markUnsold();
+            return;
+        }
+
+        advancingLot = true;
+        try {
+            const buyer = result.winner;
+            const price = result.finalPrice;
+            const rt = roomTeams.find((t) => t.team === buyer);
+            const pName = curPlayer.name || 'Player';
+            const soldSetNum = resolveSetNumber(curPlayer);
+            const setCompleted =
+                countRemainingInSet(roomPlayers, playersMap, soldSetNum, lotPid, retention) === 0;
+            const nextAt = new Date(get().serverNow() + 1400).toISOString();
+
+            const { data: closedRows, error: closeErr } = await supabase
+                .from('rooms')
+                .update({
+                    cur: null,
+                    cur_player: null,
+                    bid: 0,
+                    cur_bid: 0,
+                    bidder: null,
+                    cur_team: null,
+                    ends_at: null,
+                    bid_end: null,
+                    res_kind: 'sold',
+                    res_pid: lotPid,
+                    res_team: buyer,
+                    res_price: price,
+                    res_setdone: setCompleted,
+                    next_at: nextAt,
+                })
+                .eq('code', room.code)
+                .eq('cur', lotPid)
+                .select('code');
+
+            if (closeErr || !Array.isArray(closedRows) || closedRows.length === 0) {
+                await get().refreshRoom(room.code);
+                return;
+            }
+
+            await updateRoomPlayerRow(room.code, roomPlayers, lotPid, {
+                team: buyer,
+                price,
+                sold_price: price,
+                status: 'sold',
+            });
+
+            if (rt) {
+                await supabase
+                    .from('room_teams')
+                    .update({ purse: Math.max(0, Number((Number(rt.purse) - price).toFixed(2))) })
+                    .eq('room_code', room.code)
+                    .eq('team', buyer);
+            }
+
+            await supabase.from('room_chat').insert({
+                room_code: room.code,
+                uid: 'system',
+                name: 'Auctioneer',
+                text: `AI AUTO-BUY (SKIPPED): ${buyer} acquired ${pName} for ₹${price.toFixed(2)} Cr`,
+                is_system: true,
+            });
+
+            set((s) => ({ confettiTick: s.confettiTick + 1, passedTeams: [] }));
+            await get().refreshRoom(room.code);
+        } finally {
+            advancingLot = false;
+        }
     },
 
-    // Host can skip the entire active set and jump straight to the next set in ALL modes (ai, m1, m2)
     skipSet: async () => {
         const { room, uid, roomPlayers, playersMap, retention } = get();
         if (!room || room.admin !== uid || advancingLot || !activeRoomGuard) return;
@@ -2449,7 +2606,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
         advancingLot = true;
         try {
-            // Determine active set number from current player, or from the lowest pending set
             let activeSet: number | null = null;
             if (room.cur) {
                 const curPl = playersMap[String(room.cur)];
@@ -2463,7 +2619,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
             if (activeSet === null) return;
 
-            // Collect every unauctioned / live row in activeSet (NEVER touch retained or sold players)
             const rowsToSkip = roomPlayers.filter((rp) => {
                 if (rp.is_retained || rp.status === 'retained' || rp.status === 'sold' || Boolean(rp.team)) {
                     return false;
@@ -2490,7 +2645,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     .in('player_id', pidStrings);
             }
 
-            // Pick next random player from the NEXT set immediately
             const skippedIdSet = new Set(rowsToSkip.map((rp) => String((rp.pid ?? rp.player_id) ?? '')));
             const remainingRows = roomPlayers.map((rp) => {
                 const k = String((rp.pid ?? rp.player_id) ?? '');
@@ -2503,8 +2657,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 uid: 'system',
                 name: 'Auctioneer',
                 text: `HOST SKIPPED SET ${activeSet} (${rowsToSkip.length} players) — Moving to ${nextRp
-                        ? `Set ${getRoomPlayerSetNum(nextRp, playersMap)}`
-                        : 'Auction End'
+                    ? `Set ${getRoomPlayerSetNum(nextRp, playersMap)}`
+                    : 'Auction End'
                     }`,
                 is_system: true,
             });
@@ -2560,13 +2714,106 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                     })
                     .eq('code', room.code);
 
-                set({ lotBids: [] });
+                set({ lotBids: [], passedTeams: [] });
                 get().pushToast(
                     `Skipped Set ${activeSet} → Moved to Set ${getRoomPlayerSetNum(nextRp, playersMap)}`,
                     'info'
                 );
             }
 
+            await get().refreshRoom(room.code);
+        } finally {
+            advancingLot = false;
+        }
+    },
+
+    startAcceleratedRound: async (pids) => {
+        const { room, uid, roomPlayers, playersMap } = get();
+        if (!room || room.admin !== uid || advancingLot || !activeRoomGuard) return;
+
+        advancingLot = true;
+        try {
+            const wantSet =
+                Array.isArray(pids) && pids.length > 0 ? new Set(pids.map(String)) : null;
+
+            const seenNames = new Set<string>();
+            const eligibleRows = roomPlayers.filter((rp) => {
+                if (rp.status !== 'unsold' || rp.is_retained || Boolean(rp.team)) return false;
+                const pidStr = String((rp.pid ?? rp.player_id) ?? '');
+                if (!pidStr) return false;
+                if (wantSet && !wantSet.has(pidStr)) return false;
+                const nKey = normalizePlayerName(playersMap[pidStr]?.name) || pidStr;
+                if (seenNames.has(nKey)) return false;
+                seenNames.add(nKey);
+                return true;
+            });
+
+            if (!eligibleRows.length) {
+                get().pushToast('No unsold players selected for Accelerated Round', 'warn');
+                return;
+            }
+
+            const idsWithPk = eligibleRows.map((rp) => rp.id).filter(Boolean);
+            if (idsWithPk.length > 0) {
+                await supabase
+                    .from('room_players')
+                    .update({ status: 'pending', team: null, price: 0, sold_price: 0 })
+                    .eq('room_code', room.code)
+                    .in('id', idsWithPk);
+            } else {
+                const pidStrings = eligibleRows.map((rp) => String((rp.pid ?? rp.player_id) ?? ''));
+                await supabase
+                    .from('room_players')
+                    .update({ status: 'pending', team: null, price: 0, sold_price: 0 })
+                    .eq('room_code', room.code)
+                    .in('player_id', pidStrings);
+            }
+
+            const firstRp = eligibleRows[secureRandomIndex(eligibleRows.length)];
+            const firstPid = String(firstRp.pid ?? firstRp.player_id);
+            const firstPl = playersMap[firstPid];
+            const startBid = resolveBasePriceCr(firstPl);
+            const bidEnd = new Date(
+                get().serverNow() + Number(room.bid_sec || 8) * 1000
+            ).toISOString();
+
+            await updateRoomPlayerRow(room.code, roomPlayers, firstPid, { status: 'live' });
+
+            await supabase
+                .from('rooms')
+                .update({
+                    status: 'live',
+                    phase: 'auction',
+                    cur: firstPid,
+                    cur_player: firstPid,
+                    bid: startBid,
+                    cur_bid: startBid,
+                    bidder: null,
+                    cur_team: null,
+                    ends_at: bidEnd,
+                    bid_end: bidEnd,
+                    res_kind: null,
+                    res_pid: null,
+                    res_team: null,
+                    res_price: null,
+                    res_setdone: false,
+                    next_at: null,
+                })
+                .eq('code', room.code);
+
+            await supabase.from('room_chat').insert({
+                room_code: room.code,
+                uid: 'system',
+                name: 'Auctioneer',
+                text: `ACCELERATED UNSOLD ROUND STARTED — ${eligibleRows.length} stars returned to the block!`,
+                is_system: true,
+            });
+
+            set({ lotBids: [], passedTeams: [] });
+            get().pushToast(
+                `Accelerated Round live with ${eligibleRows.length} unsold players!`,
+                'success'
+            );
             await get().refreshRoom(room.code);
         } finally {
             advancingLot = false;
@@ -2637,7 +2884,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
 
             if (Array.isArray(updatedRows) && updatedRows.length > 0) {
                 await updateRoomPlayerRow(room.code, roomPlayers, nextPid, { status: 'live' });
-                set({ lotBids: [] });
+                set({ lotBids: [], passedTeams: [] });
             }
 
             await get().refreshRoom(room.code);
@@ -2719,7 +2966,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 is_system: true,
             });
 
-            set((s) => ({ confettiTick: s.confettiTick + 1 }));
+            set((s) => ({ confettiTick: s.confettiTick + 1, passedTeams: [] }));
             await get().refreshRoom(room.code);
         } finally {
             advancingLot = false;
@@ -2784,6 +3031,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
                 is_system: true,
             });
 
+            set({ passedTeams: [] });
             await get().refreshRoom(room.code);
         } finally {
             advancingLot = false;
@@ -2863,7 +3111,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         if (action === 'pause') return get().pauseAuction();
         if (action === 'resume') return get().resumeAuction();
         if (action === 'sell') return get().sellNow();
-        if (action === 'unsold' || action === 'skip') return get().markUnsold();
+        if (action === 'unsold') return get().markUnsold();
+        if (action === 'skip' || action === 'ai_skip') return get().skipPlayer();
         if (action === 'skip_set' || action === 'skipSet') return get().skipSet();
         if (action === 'undo') return get().undoLastSale();
         if (action === 'end') return get().endAuction();
@@ -2883,6 +3132,24 @@ export const useAuctionStore = create<AuctionStore>((set, get) => ({
         set((s) => ({
             watchMax: { ...s.watchMax, [String(pid)]: maxPrice },
         })),
+
+    setProxyBid: (pid, maxPrice, enabled) =>
+        set((s) => {
+            const k = String(pid);
+            const cleanMax = Math.max(0, Number(Number(maxPrice).toFixed(2)));
+            const nextWatch = { ...s.watchlist };
+            const nextMax = { ...s.watchMax };
+            const nextAuto = { ...s.autoBidEnabled };
+            if (enabled && cleanMax > 0) {
+                nextWatch[k] = true;
+                nextMax[k] = cleanMax;
+                nextAuto[k] = true;
+            } else {
+                nextAuto[k] = false;
+                if (cleanMax > 0) nextMax[k] = cleanMax;
+            }
+            return { watchlist: nextWatch, watchMax: nextMax, autoBidEnabled: nextAuto };
+        }),
 
     toggleXI: (team, pid) =>
         set((s) => {

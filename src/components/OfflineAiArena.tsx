@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ArrowLeft,
+    Bot,
     Clock,
     FastForward,
+    Flame,
     Gavel,
     Pause,
     Plane,
@@ -12,9 +14,20 @@ import {
     Trophy,
     Users,
     WifiOff,
+    XCircle,
 } from 'lucide-react';
 import { audio } from '../lib/audio';
-import { auditSquad, evaluateFranchiseBid } from '../lib/aiBrain';
+import {
+    auditSquad,
+    evaluateFranchiseBid,
+    simulateAiInstantResolution,
+} from '../lib/aiBrain';
+import {
+    buildPresetPool,
+    buildSquadAdvice,
+    POOL_PRESETS,
+    type PoolPreset,
+} from '../lib/squadAdvisor';
 import {
     normalizePlayerName,
     resolveBasePriceCr,
@@ -28,6 +41,8 @@ import {
     TEAM_NAMES,
     TEAMS,
     type Player,
+    type RoomPlayer,
+    type RoomTeam,
     type TeamCode,
 } from '../types/auction';
 import { getCountryCode, PlayerPhoto, TeamShield } from './PlayerPhoto';
@@ -44,6 +59,24 @@ interface BidTapeItem {
     amount: number;
     note: string;
 }
+
+interface SavedOfflineSession {
+    myTeam: TeamCode;
+    teamCount: 3 | 10;
+    timerSec: 5 | 8 | 10;
+    poolPreset?: PoolPreset;
+    roundNo?: number;
+    activeTeams: TeamCode[];
+    pool: Player[];
+    index: number;
+    curBid: number;
+    bidder: TeamCode | null;
+    purses: Record<TeamCode, number>;
+    sold: OfflineSold[];
+    savedAt: number;
+}
+
+const OFFLINE_SAVE_KEY = 'ipl_offline_save_v1';
 
 const OFFLINE_FALLBACK_POOL: Player[] = [
     { id: 1, name: 'Virat Kohli', role: 'Batter', country: 'India', base: 2, set_order: 1, set_name: 'Marquee Set 1', rating: 96, team26: 'RCB' },
@@ -76,6 +109,18 @@ const INITIAL_PURSES: Record<TeamCode, number> = {
     GT: 120,
     LSG: 120,
 };
+
+function loadSavedOfflineSession(): SavedOfflineSession | null {
+    try {
+        const raw = localStorage.getItem(OFFLINE_SAVE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as SavedOfflineSession;
+        if (!Array.isArray(parsed?.pool) || parsed.index >= parsed.pool.length) return null;
+        return parsed;
+    } catch {
+        return null;
+    }
+}
 
 function secureRandomIndex(max: number): number {
     if (max <= 1) return 0;
@@ -157,9 +202,15 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
 
     const [myTeam, setMyTeam] = useState<TeamCode>('CSK');
     const [teamCount, setTeamCount] = useState<3 | 10>(10);
+    const [poolPreset, setPoolPreset] = useState<PoolPreset>('mega');
     const [timerSec, setTimerSec] = useState<5 | 8 | 10>(5);
+    const [roundNo, setRoundNo] = useState(1);
     const [started, setStarted] = useState(false);
     const [paused, setPaused] = useState(false);
+    const [userPassed, setUserPassed] = useState(false);
+    const [savedSession, setSavedSession] = useState<SavedOfflineSession | null>(() =>
+        loadSavedOfflineSession()
+    );
 
     const [activeTeams, setActiveTeams] = useState<TeamCode[]>([...TEAMS]);
     const [pool, setPool] = useState<Player[]>([]);
@@ -170,6 +221,14 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const [purses, setPurses] = useState<Record<TeamCode, number>>({ ...INITIAL_PURSES });
     const [sold, setSold] = useState<OfflineSold[]>([]);
     const [bidTape, setBidTape] = useState<BidTapeItem[]>([]);
+
+    // Phase 2: Offline Proxy Auto-Bid & Accelerated Unsold Round State
+    const [proxyOn, setProxyOn] = useState(false);
+    const [proxyCap, setProxyCap] = useState(0);
+    const [proxyInput, setProxyInput] = useState('');
+    const [proxyNotice, setProxyNotice] = useState<string | null>(null);
+    const [selectedUnsoldIds, setSelectedUnsoldIds] = useState<string[]>([]);
+
     const [banner, setBanner] = useState<{
         kind: 'sold' | 'unsold';
         player: Player;
@@ -197,10 +256,61 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
 
     useEffect(() => () => clearNextLotTimer(), [clearNextLotTimer]);
 
+    // Auto-save clean auction state after every lot
+    useEffect(() => {
+        if (!started || pool.length === 0 || banner) return;
+        try {
+            if (index >= pool.length) {
+                localStorage.removeItem(OFFLINE_SAVE_KEY);
+                setSavedSession(null);
+            } else {
+                const snapshot: SavedOfflineSession = {
+                    myTeam,
+                    teamCount,
+                    timerSec,
+                    poolPreset,
+                    roundNo,
+                    activeTeams,
+                    pool,
+                    index,
+                    curBid,
+                    bidder,
+                    purses,
+                    sold,
+                    savedAt: Date.now(),
+                };
+                localStorage.setItem(OFFLINE_SAVE_KEY, JSON.stringify(snapshot));
+                setSavedSession(snapshot);
+            }
+        } catch {
+            // ignore storage quota errors
+        }
+    }, [
+        started,
+        banner,
+        myTeam,
+        teamCount,
+        timerSec,
+        poolPreset,
+        roundNo,
+        activeTeams,
+        pool,
+        index,
+        curBid,
+        bidder,
+        purses,
+        sold,
+    ]);
+
     const uniqueCatalog = useMemo(() => {
         const loaded = deduplicatePlayers(Object.values(playersMap));
         return loaded.length ? loaded : OFFLINE_FALLBACK_POOL;
     }, [playersMap]);
+
+    const selectedPresetCount = useMemo(
+        () => buildPresetPool(uniqueCatalog, poolPreset).length,
+        [uniqueCatalog, poolPreset]
+    );
 
     const startOfflineAuction = () => {
         clearNextLotTimer();
@@ -212,10 +322,12 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             teamCount === 10 ? [...TEAMS] : [myTeam, others[0], others[1]];
         setActiveTeams(chosenTeams);
 
-        const shuffledPool = buildShuffledSetPool(uniqueCatalog);
+        const presetPool = buildPresetPool(uniqueCatalog, poolPreset);
+        const shuffledPool = buildShuffledSetPool(presetPool);
 
         setPool(shuffledPool);
         setIndex(0);
+        setRoundNo(1);
         setCurBid(shuffledPool[0] ? resolveBasePriceCr(shuffledPool[0]) : 0.5);
         setBidder(null);
         setTimeLeft(timerSec);
@@ -224,11 +336,69 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setBidTape([]);
         setBanner(null);
         setPaused(false);
+        setUserPassed(false);
+        setProxyOn(false);
+        setProxyCap(0);
+        setProxyNotice(null);
+        setSelectedUnsoldIds([]);
         setFranchiseModal({ open: false, team: null, mode: 'overview' });
         setStarted(true);
     };
 
+    const resumeSavedAuction = () => {
+        if (!savedSession) return;
+        clearNextLotTimer();
+        finalizingLotRef.current = false;
+        audio.click();
+
+        setMyTeam(savedSession.myTeam);
+        setTeamCount(savedSession.teamCount);
+        setTimerSec(savedSession.timerSec);
+        setPoolPreset(savedSession.poolPreset || 'mega');
+        setRoundNo(savedSession.roundNo || 1);
+        setActiveTeams(savedSession.activeTeams);
+        setPool(savedSession.pool);
+        setIndex(savedSession.index);
+        setCurBid(savedSession.curBid);
+        setBidder(savedSession.bidder);
+        setTimeLeft(savedSession.timerSec);
+        setPurses(savedSession.purses);
+        setSold(savedSession.sold);
+        setBidTape([]);
+        setBanner(null);
+        setPaused(false);
+        setUserPassed(false);
+        setProxyOn(false);
+        setProxyCap(0);
+        setProxyNotice(null);
+        setFranchiseModal({ open: false, team: null, mode: 'overview' });
+        setStarted(true);
+    };
+
+    const discardSavedAuction = () => {
+        audio.click();
+        try {
+            localStorage.removeItem(OFFLINE_SAVE_KEY);
+        } catch {
+            // ignore
+        }
+        setSavedSession(null);
+    };
+
     const currentPlayer = pool[index] ?? null;
+
+    // Reset proxy ceiling controls on every new lot
+    useEffect(() => {
+        setProxyOn(false);
+        setProxyCap(0);
+        setProxyNotice(null);
+        if (currentPlayer) {
+            const base = resolveBasePriceCr(currentPlayer);
+            setProxyInput(Math.max(base + 2, 4).toFixed(2));
+        } else {
+            setProxyInput('');
+        }
+    }, [index, currentPlayer?.id]);
 
     const finalizeCurrentLot = useCallback(
         (winningTeam: TeamCode | null, finalBid: number, playerObj: Player, lotIdx: number) => {
@@ -275,6 +445,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 const upcoming = pool[nxtIdx] ?? null;
                 setBanner(null);
                 setBidTape([]);
+                setUserPassed(false);
                 setIndex(nxtIdx);
                 if (upcoming) {
                     setCurBid(resolveBasePriceCr(upcoming));
@@ -302,14 +473,25 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         }
     }, [started, paused, currentPlayer, banner, timeLeft, bidder, curBid, index, finalizeCurrentLot]);
 
+    // Autonomous AI Bidding Engine
     useEffect(() => {
         if (!started || paused || !currentPlayer || banner || finalizingLotRef.current) return;
 
-        const delay = bidder === null ? 210 + Math.random() * 140 : 270 + Math.random() * 180;
+        const delay = userPassed
+            ? 55
+            : bidder === null
+                ? 210 + Math.random() * 140
+                : 270 + Math.random() * 180;
+
         const t = setTimeout(() => {
             if (finalizingLotRef.current) return;
             const bots = activeTeams.filter((b) => b !== myTeam && b !== bidder);
-            if (!bots.length) return;
+            if (!bots.length) {
+                if (userPassed) {
+                    finalizeCurrentLot(bidder, curBid, currentPlayer, index);
+                }
+                return;
+            }
 
             const remainingPlayersCount = Math.max(0, pool.length - index - 1);
             const baseVal = resolveBasePriceCr(currentPlayer);
@@ -337,7 +519,12 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 .filter((c) => c.shouldBid)
                 .sort((a, b) => b.maxValuation - a.maxValuation);
 
-            if (!candidates.length) return;
+            if (!candidates.length) {
+                if (userPassed) {
+                    finalizeCurrentLot(bidder, curBid, currentPlayer, index);
+                }
+                return;
+            }
 
             const topTwo = candidates.slice(0, 2);
             const chosen = topTwo[secureRandomIndex(topTwo.length)];
@@ -367,6 +554,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         pool,
         index,
         timerSec,
+        userPassed,
+        finalizeCurrentLot,
     ]);
 
     const franchiseOverviewList = useMemo<FranchiseOverviewData[]>(() => {
@@ -384,45 +573,194 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         }));
     }, [activeTeams, purses, sold, pool, myTeam]);
 
-    const myRosterPlayers = sold
-        .filter((s) => s.team === myTeam)
-        .map((s) => pool.find((p) => String(p.id) === String(s.pid)))
-        .filter((p): p is Player => Boolean(p));
-    const myAudit = auditSquad(myRosterPlayers);
+    const myRosterPlayers = useMemo(
+        () =>
+            sold
+                .filter((s) => s.team === myTeam)
+                .map((s) => pool.find((p) => String(p.id) === String(s.pid)))
+                .filter((p): p is Player => Boolean(p)),
+        [sold, myTeam, pool]
+    );
+    const myAudit = useMemo(() => auditSquad(myRosterPlayers), [myRosterPlayers]);
 
-    const placeUserBid = (explicitAmount?: number) => {
-        if (!currentPlayer || paused || banner || finalizingLotRef.current || bidder === myTeam) {
+    const placeUserBid = useCallback(
+        (explicitAmount?: number) => {
+            if (
+                !currentPlayer ||
+                paused ||
+                banner ||
+                finalizingLotRef.current ||
+                bidder === myTeam ||
+                userPassed
+            ) {
+                return;
+            }
+            const isPlayerOs =
+                Boolean(currentPlayer.is_overseas) ||
+                (currentPlayer.country || '').toLowerCase() !== 'india';
+            if (myAudit.total >= 25 || (isPlayerOs && myAudit.os >= 8)) return;
+
+            const baseAmt = resolveBasePriceCr(currentPlayer);
+            const nb =
+                typeof explicitAmount === 'number'
+                    ? Number(Math.max(baseAmt, explicitAmount).toFixed(2))
+                    : bidder
+                        ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
+                        : baseAmt;
+
+            if (purses[myTeam] < nb) return;
+
+            audio.bid();
+            setCurBid(nb);
+            setBidder(myTeam);
+            setBidTape((prev) => [
+                { team: myTeam, amount: nb, note: `${myTeam} bid ${nb.toFixed(2)} Cr` },
+                ...prev.slice(0, 9),
+            ]);
+            setTimeLeft(timerSec);
+        },
+        [currentPlayer, paused, banner, bidder, myTeam, userPassed, myAudit, curBid, purses, timerSec]
+    );
+
+    // Phase 2: Offline Proxy Auto-Bid Execution Loop
+    useEffect(() => {
+        if (
+            !started ||
+            paused ||
+            !currentPlayer ||
+            banner ||
+            finalizingLotRef.current ||
+            !proxyOn ||
+            proxyCap <= 0 ||
+            bidder === myTeam ||
+            userPassed
+        ) {
             return;
         }
-        const isPlayerOs =
-            Boolean(currentPlayer.is_overseas) ||
-            (currentPlayer.country || '').toLowerCase() !== 'india';
-        if (myAudit.total >= 25 || (isPlayerOs && myAudit.os >= 8)) return;
 
         const baseAmt = resolveBasePriceCr(currentPlayer);
-        const nb =
-            typeof explicitAmount === 'number'
-                ? Number(Math.max(baseAmt, explicitAmount).toFixed(2))
-                : bidder
-                    ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
-                    : baseAmt;
+        const reqBid = bidder
+            ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
+            : baseAmt;
 
-        if (purses[myTeam] < nb) return;
+        if (reqBid > proxyCap) {
+            setProxyOn(false);
+            setProxyNotice(`Auto-bid stopped above ${formatCr(proxyCap)} cap`);
+            return;
+        }
+        if (reqBid > purses[myTeam]) {
+            setProxyOn(false);
+            setProxyNotice('Auto-bid stopped (insufficient purse)');
+            return;
+        }
 
-        audio.bid();
-        setCurBid(nb);
-        setBidder(myTeam);
-        setBidTape((prev) => [
-            { team: myTeam, amount: nb, note: `${myTeam} bid ${nb.toFixed(2)} Cr` },
-            ...prev.slice(0, 9),
-        ]);
-        setTimeLeft(timerSec);
-    };
+        const t = setTimeout(() => {
+            placeUserBid();
+        }, 300);
 
+        return () => clearTimeout(t);
+    }, [
+        started,
+        paused,
+        currentPlayer,
+        banner,
+        proxyOn,
+        proxyCap,
+        bidder,
+        curBid,
+        myTeam,
+        userPassed,
+        purses,
+        placeUserBid,
+    ]);
+
+    const handlePassLot = useCallback(() => {
+        if (
+            !currentPlayer ||
+            paused ||
+            banner ||
+            finalizingLotRef.current ||
+            bidder === myTeam ||
+            userPassed
+        ) {
+            return;
+        }
+        audio.click();
+        setProxyOn(false);
+        setUserPassed(true);
+    }, [currentPlayer, paused, banner, bidder, myTeam, userPassed]);
+
+    // Desktop keyboard shortcuts
+    useEffect(() => {
+        if (!started) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            const tag = (e.target as HTMLElement | null)?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            if (e.code === 'Space' && !franchiseModal.open) {
+                e.preventDefault();
+                placeUserBid();
+            } else if (e.key.toLowerCase() === 'p' && !franchiseModal.open) {
+                e.preventDefault();
+                handlePassLot();
+            } else if (e.key.toLowerCase() === 'f') {
+                setFranchiseModal((cur) => ({
+                    open: !cur.open,
+                    team: myTeam,
+                    mode: 'overview',
+                }));
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [started, franchiseModal.open, placeUserBid, handlePassLot, myTeam]);
+
+    // Smart AI-mode Skip: simulates fair market AI bidding & awards to winning AI team (or Unsold)
     const handleInstantSkip = () => {
         if (!currentPlayer || banner || finalizingLotRef.current) return;
         audio.click();
-        finalizeCurrentLot(bidder, curBid, currentPlayer, index);
+        setProxyOn(false);
+
+        const aiTeams = activeTeams.filter((t) => t !== myTeam);
+        const playersLookup: Record<string, Player> = Object.fromEntries(
+            pool.map((p) => [String(p.id), p])
+        );
+        const pseudoRoomPlayers: RoomPlayer[] = sold.map(
+            (s) =>
+                ({
+                    room_code: 'offline',
+                    pid: s.pid,
+                    player_id: String(s.pid),
+                    team: s.team,
+                    price: s.price,
+                    sold_price: s.price,
+                    status: 'sold',
+                    is_retained: false,
+                }) as RoomPlayer
+        );
+        const pseudoRoomTeams: RoomTeam[] = activeTeams.map(
+            (t) =>
+                ({
+                    room_code: 'offline',
+                    team: t,
+                    purse: purses[t],
+                    rtm: 0,
+                    rtm_left: 0,
+                }) as RoomTeam
+        );
+
+        const resolved = simulateAiInstantResolution({
+            aiTeams,
+            player: currentPlayer,
+            roomPlayers: pseudoRoomPlayers,
+            roomTeams: pseudoRoomTeams,
+            playersMap: playersLookup,
+            retention: [],
+            currentBid: curBid,
+            currentBidder: bidder,
+            remainingPlayersCount: Math.max(0, pool.length - index - 1),
+        });
+
+        finalizeCurrentLot(resolved.winner, resolved.finalPrice, currentPlayer, index);
     };
 
     const handleSkipSet = () => {
@@ -430,6 +768,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         clearNextLotTimer();
         finalizingLotRef.current = true;
         audio.click();
+        setProxyOn(false);
 
         const curSetNum = resolveSetNumber(currentPlayer);
         let nextIdx = index + 1;
@@ -454,6 +793,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             nextLotTimerRef.current = null;
             setBanner(null);
             setBidTape([]);
+            setUserPassed(false);
             setIndex(nextIdx);
             if (nextSetPlayer) {
                 setCurBid(resolveBasePriceCr(nextSetPlayer));
@@ -462,6 +802,53 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             }
             finalizingLotRef.current = false;
         }, 950);
+    };
+
+    // Unsold players eligible for Phase 2 Accelerated Round
+    const unsoldPlayers = useMemo(() => {
+        const soldIds = new Set(sold.map((s) => String(s.pid)));
+        const seenNames = new Set<string>();
+        const out: Player[] = [];
+        for (const p of pool) {
+            if (soldIds.has(String(p.id))) continue;
+            const nKey = normalizePlayerName(p.name);
+            if (!nKey || seenNames.has(nKey)) continue;
+            seenNames.add(nKey);
+            out.push(p);
+        }
+        return out.sort((a, b) => Number(b.rating ?? 78) - Number(a.rating ?? 78));
+    }, [pool, sold]);
+
+    const launchOfflineAcceleratedRound = () => {
+        const chosen =
+            selectedUnsoldIds.length > 0
+                ? unsoldPlayers.filter((p) => selectedUnsoldIds.includes(String(p.id)))
+                : unsoldPlayers.slice(0, 15);
+        if (!chosen.length) return;
+
+        audio.click();
+        const shuffledNext = [...chosen].map((p) => ({
+            ...p,
+            set_name: `Accelerated Round ${roundNo + 1}`,
+        }));
+        for (let i = shuffledNext.length - 1; i > 0; i--) {
+            const j = secureRandomIndex(i + 1);
+            const tmp = shuffledNext[i];
+            shuffledNext[i] = shuffledNext[j];
+            shuffledNext[j] = tmp;
+        }
+
+        const startIdx = pool.length;
+        setPool((prev) => [...prev, ...shuffledNext]);
+        setIndex(startIdx);
+        setRoundNo((r) => r + 1);
+        setCurBid(resolveBasePriceCr(shuffledNext[0]));
+        setBidder(null);
+        setTimeLeft(timerSec);
+        setBidTape([]);
+        setBanner(null);
+        setUserPassed(false);
+        setSelectedUnsoldIds([]);
     };
 
     const handleExit = () => {
@@ -490,14 +877,81 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         </span>
                     </div>
 
+                    {savedSession && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-sm border border-[#f5c542]/70 bg-[#0b2354]/90 p-3.5">
+                            <div>
+                                <div className="font-mono text-[10px] font-black tracking-widest text-[#f5c542] uppercase">
+                                    AUTO-SAVED SESSION FOUND
+                                </div>
+                                <div className="mt-0.5 font-mono text-xs text-white">
+                                    {savedSession.myTeam} · Lot {savedSession.index + 1}/
+                                    {savedSession.pool.length} · Purse{' '}
+                                    <b className="text-[#f5c542]">
+                                        {formatCr(savedSession.purses[savedSession.myTeam] ?? 120)}
+                                    </b>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={resumeSavedAuction}
+                                    className="paddle-btn px-4 py-2 text-xs"
+                                >
+                                    RESUME
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={discardSavedAuction}
+                                    className="hud-btn-secondary px-3 py-2 text-[11px]"
+                                >
+                                    DISCARD
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
                     <div>
                         <h2 className="font-broadcast text-4xl leading-none font-bold italic text-white">
                             IPL <span className="text-[#f5c542]">OFFLINE VS AI</span> AUCTION
                         </h2>
                         <p className="mt-1 text-xs text-[var(--text-muted)]">
-                            Autonomous franchise AI bidding with player headshots, set-by-set
-                            unpredictable random draws, and zero latency.
+                            Choose Mega, Mini, or Blitz pools with autonomous AI bidding, proxy
+                            auto-bid caps, and optional accelerated unsold rounds.
                         </p>
+                    </div>
+
+                    {/* PHASE 2: QUICK-FORMAT POOL PRESETS */}
+                    <div className="space-y-1.5">
+                        <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-black tracking-widest text-[#f5c542] uppercase">
+                            <Flame className="h-3.5 w-3.5" />
+                            Auction Pool Preset
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                            {POOL_PRESETS.map((preset) => (
+                                <button
+                                    key={preset.key}
+                                    type="button"
+                                    onClick={() => {
+                                        audio.click();
+                                        setPoolPreset(preset.key);
+                                    }}
+                                    className={`rounded-sm border p-2.5 text-left transition ${poolPreset === preset.key
+                                            ? 'border-[#f5c542] bg-[#0e4d94]/75 text-white ring-1 ring-[#f5c542]/50'
+                                            : 'border-[#3898ff]/25 bg-[#061533] text-slate-300'
+                                        }`}
+                                >
+                                    <div className="flex items-center justify-between font-mono text-xs font-black">
+                                        <span>{preset.label}</span>
+                                        <span className="text-[9px] text-[#00b8ff]">
+                                            {preset.duration}
+                                        </span>
+                                    </div>
+                                    <div className="mt-0.5 font-mono text-[10px] font-bold text-[#f5c542]">
+                                        {preset.countLabel}
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -595,7 +1049,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         className="paddle-btn flex w-full items-center justify-center gap-2 py-3.5 text-sm"
                     >
                         <Gavel className="h-4 w-4" />
-                        ENTER BROADCAST FLOOR ({uniqueCatalog.length} PLAYERS)
+                        ENTER {poolPreset.toUpperCase()} FLOOR ({selectedPresetCount} PLAYERS)
                     </button>
                 </div>
             </div>
@@ -627,24 +1081,35 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const squadFull = myAudit.total >= 25;
     const osFull = isCurrentOs && myAudit.os >= 8;
     const bidBlocked =
-        paused || bidder === myTeam || squadFull || osFull || purses[myTeam] < nextBid;
+        paused ||
+        bidder === myTeam ||
+        userPassed ||
+        squadFull ||
+        osFull ||
+        purses[myTeam] < nextBid;
+
+    const passDisabled =
+        paused || !currentPlayer || Boolean(banner) || bidder === myTeam || userPassed;
 
     const bidCtaLabel =
         bidder === myTeam
             ? 'LEADING BID'
-            : squadFull
-                ? 'SQUAD FULL (25)'
-                : osFull
-                    ? 'OVERSEAS FULL (8)'
-                    : purses[myTeam] < nextBid
-                        ? 'LOW PURSE'
-                        : `BID ${formatCr(nextBid)}`;
+            : userPassed
+                ? 'PASSED — FAST-FORWARD'
+                : squadFull
+                    ? 'SQUAD FULL (25)'
+                    : osFull
+                        ? 'OVERSEAS FULL (8)'
+                        : purses[myTeam] < nextBid
+                            ? 'LOW PURSE'
+                            : `BID ${formatCr(nextBid)}`;
 
+    const squadAdvice = buildSquadAdvice(myAudit, purses[myTeam]);
     const nameParts = splitName(currentPlayer?.name || '');
     const ratings = currentPlayer ? computeRatings(currentPlayer) : { ovr: 82, bat: 82, bowl: 45 };
 
     return (
-        <div className="mx-auto max-w-6xl space-y-2.5 px-2 py-3 pb-24 sm:px-4">
+        <div className="mx-auto max-w-6xl space-y-2.5 px-2 py-3 pb-32 sm:px-4">
             {/* TOP MASTHEAD */}
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -688,7 +1153,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             <div className="ipl-panel flex flex-wrap items-center justify-between gap-2 overflow-hidden pr-3 text-[11px]">
                 <div className="flex flex-wrap items-center gap-3">
                     <span className="ipl-skew-right bg-[#00b8ff] px-3.5 py-1.5 font-mono text-[11px] font-black tracking-wider text-[#041024] uppercase">
-                        ROUND 1 — {(currentPlayer?.set_name || `SET ${currentSetNum}`).toUpperCase()}
+                        ROUND {roundNo} —{' '}
+                        {(currentPlayer?.set_name || `SET ${currentSetNum}`).toUpperCase()}
                     </span>
                     <span className="font-mono font-bold text-slate-200">
                         Set {currentSetNum} of {totalSets}
@@ -712,39 +1178,134 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 {/* LEFT STAGE (8 COLS) */}
                 <div className="space-y-3 lg:col-span-8">
                     {!currentPlayer ? (
-                        <div className="ipl-panel-accent space-y-4 p-8 text-center">
-                            <Trophy className="mx-auto h-12 w-12 text-[#f5c542]" />
-                            <div className="font-broadcast text-5xl leading-none font-bold text-white">
-                                AUCTION CONCLUDED
+                        <div className="space-y-3">
+                            <div className="ipl-panel-accent space-y-4 p-8 text-center">
+                                <Trophy className="mx-auto h-12 w-12 text-[#f5c542]" />
+                                <div className="font-broadcast text-5xl leading-none font-bold text-white">
+                                    AUCTION CONCLUDED
+                                </div>
+                                <p className="text-xs text-[var(--text-muted)]">
+                                    {TEAM_NAMES[myTeam]} acquired{' '}
+                                    <b className="text-white">{myAudit.total} players</b> with{' '}
+                                    <b className="text-[#f5c542]">{formatCr(purses[myTeam])}</b>{' '}
+                                    remaining.
+                                </p>
+                                <div className="flex flex-wrap justify-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setFranchiseModal({
+                                                open: true,
+                                                team: myTeam,
+                                                mode: 'overview',
+                                            })
+                                        }
+                                        className="paddle-btn px-6 py-3 text-xs"
+                                    >
+                                        FRANCHISE OVERVIEW
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={startOfflineAuction}
+                                        className="hud-btn-secondary px-6 py-3 text-xs"
+                                    >
+                                        NEW AUCTION
+                                    </button>
+                                </div>
                             </div>
-                            <p className="text-xs text-[var(--text-muted)]">
-                                {TEAM_NAMES[myTeam]} acquired{' '}
-                                <b className="text-white">{myAudit.total} players</b> with{' '}
-                                <b className="text-[#f5c542]">{formatCr(purses[myTeam])}</b>{' '}
-                                remaining.
-                            </p>
-                            <div className="flex flex-wrap justify-center gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() =>
-                                        setFranchiseModal({
-                                            open: true,
-                                            team: myTeam,
-                                            mode: 'overview',
-                                        })
-                                    }
-                                    className="paddle-btn px-6 py-3 text-xs"
-                                >
-                                    FRANCHISE OVERVIEW
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={startOfflineAuction}
-                                    className="hud-btn-secondary px-6 py-3 text-xs"
-                                >
-                                    NEW AUCTION
-                                </button>
-                            </div>
+
+                            {/* PHASE 2: OFFLINE ACCELERATED UNSOLD ROUND */}
+                            {unsoldPlayers.length > 0 && (
+                                <div className="ipl-panel-accent space-y-3 p-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 pb-2">
+                                        <div>
+                                            <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-black tracking-widest text-[#f5c542] uppercase">
+                                                <RotateCcw className="h-3.5 w-3.5" />
+                                                ACCELERATED UNSOLD ROUND {roundNo + 1}
+                                            </div>
+                                            <div className="text-[11px] text-[var(--text-muted)]">
+                                                Bring back missed stars ({unsoldPlayers.length}{' '}
+                                                unsold) at base price before finalizing squads.
+                                            </div>
+                                        </div>
+                                        <div className="flex gap-1.5 font-mono text-[10px] font-black">
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setSelectedUnsoldIds(
+                                                        unsoldPlayers
+                                                            .slice(0, 15)
+                                                            .map((p) => String(p.id))
+                                                    )
+                                                }
+                                                className="hud-btn-secondary px-2 py-1 text-[#00b8ff]"
+                                            >
+                                                TOP 15
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    setSelectedUnsoldIds(
+                                                        unsoldPlayers.map((p) => String(p.id))
+                                                    )
+                                                }
+                                                className="hud-btn-secondary px-2 py-1 text-[#f5c542]"
+                                            >
+                                                ALL ({unsoldPlayers.length})
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedUnsoldIds([])}
+                                                className="hud-btn-secondary px-2 py-1"
+                                            >
+                                                CLEAR
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                                        {unsoldPlayers.slice(0, 60).map((p) => {
+                                            const pidStr = String(p.id);
+                                            const picked = selectedUnsoldIds.includes(pidStr);
+                                            return (
+                                                <button
+                                                    key={pidStr}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        audio.click();
+                                                        setSelectedUnsoldIds((prev) =>
+                                                            prev.includes(pidStr)
+                                                                ? prev.filter((x) => x !== pidStr)
+                                                                : [...prev, pidStr]
+                                                        );
+                                                    }}
+                                                    className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] font-bold transition ${picked
+                                                            ? 'border-[#f5c542] bg-[#f5c542]/20 text-[#ffe07d]'
+                                                            : 'border-[#3898ff]/30 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
+                                                        }`}
+                                                >
+                                                    {picked ? '✓ ' : '+ '}
+                                                    {p.name}{' '}
+                                                    <span className="text-[9px] text-[#00b8ff]">
+                                                        ({p.rating ?? 80})
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        onClick={launchOfflineAcceleratedRound}
+                                        className="paddle-btn flex w-full items-center justify-center gap-2 py-2.5 text-xs"
+                                    >
+                                        <RotateCcw className="h-3.5 w-3.5" />
+                                        {selectedUnsoldIds.length > 0
+                                            ? `LAUNCH ROUND ${roundNo + 1} (${selectedUnsoldIds.length} NOMINATED)`
+                                            : `LAUNCH ROUND ${roundNo + 1} (TOP ${Math.min(15, unsoldPlayers.length)} UNSOLD)`}
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     ) : banner ? (
                         <div
@@ -863,7 +1424,6 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                         </div>
                                     </div>
 
-                                    {/* RATING (OVR) / BAT / BOWL BOX */}
                                     <div className="flex shrink-0 flex-row items-center justify-around rounded-sm border border-[#3898ff]/45 bg-[#051029]/90 px-4 py-3 text-center sm:w-36 sm:flex-col sm:justify-center">
                                         <div>
                                             <div className="font-mono text-[10px] font-black tracking-wider text-[#f5c542]">
@@ -946,6 +1506,93 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                 </div>
                             </div>
 
+                            {/* PHASE 2: OFFLINE PROXY AUTO-BID BAR */}
+                            {!userPassed && (
+                                <div
+                                    className={`ipl-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] ${proxyOn ? 'border-[#00b8ff] bg-[#07224d]/95' : ''
+                                        }`}
+                                >
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Bot
+                                            className={`h-4 w-4 ${proxyOn ? 'text-[#00b8ff]' : 'text-slate-400'
+                                                }`}
+                                        />
+                                        <span className="font-black text-white uppercase">
+                                            PROXY AUTO-BID
+                                        </span>
+                                        {proxyOn && proxyCap > 0 && (
+                                            <span className="rounded-sm bg-[#00b8ff]/20 px-1.5 py-0.5 text-[9px] font-black text-[#00b8ff]">
+                                                ARMED UP TO {formatCr(proxyCap)}
+                                            </span>
+                                        )}
+                                        {proxyNotice && !proxyOn && (
+                                            <span className="text-[10px] font-bold text-rose-300">
+                                                {proxyNotice}
+                                            </span>
+                                        )}
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        {[2, 5].map((delta) => (
+                                            <button
+                                                key={delta}
+                                                type="button"
+                                                onClick={() => {
+                                                    const val = Math.min(
+                                                        purses[myTeam],
+                                                        Number((Math.max(curBid, nextBid) + delta).toFixed(2))
+                                                    );
+                                                    setProxyInput(val.toFixed(2));
+                                                    if (proxyOn) setProxyCap(val);
+                                                }}
+                                                className="hud-btn-secondary px-2 py-1 text-[10px]"
+                                            >
+                                                +{delta} CR
+                                            </button>
+                                        ))}
+                                        <input
+                                            type="number"
+                                            step={0.5}
+                                            min={currentBase}
+                                            max={purses[myTeam]}
+                                            value={proxyInput}
+                                            onChange={(e) => setProxyInput(e.target.value)}
+                                            placeholder="Max Cr"
+                                            className="w-20 rounded-sm border border-[#3898ff]/45 bg-[#040d21] px-2 py-1 tabular-nums text-xs font-black text-[#f5c542] outline-none focus:border-[#00b8ff]"
+                                        />
+                                        <button
+                                            type="button"
+                                            disabled={squadFull || osFull}
+                                            onClick={() => {
+                                                audio.click();
+                                                setProxyNotice(null);
+                                                if (proxyOn) {
+                                                    setProxyOn(false);
+                                                } else {
+                                                    const parsed = Number(proxyInput);
+                                                    const capVal = Math.min(
+                                                        purses[myTeam],
+                                                        Math.max(
+                                                            nextBid,
+                                                            Number.isFinite(parsed) ? parsed : nextBid
+                                                        )
+                                                    );
+                                                    setProxyInput(capVal.toFixed(2));
+                                                    setProxyCap(capVal);
+                                                    setProxyOn(true);
+                                                }
+                                            }}
+                                            className={`rounded-sm px-3 py-1 text-[10px] font-black uppercase transition ${proxyOn
+                                                    ? 'bg-[#00b8ff] text-[#041024]'
+                                                    : 'border border-[#00b8ff]/55 bg-[#0a2352] text-[#00b8ff] hover:bg-[#00b8ff]/20'
+                                                }`}
+                                        >
+                                            {proxyOn ? 'AUTO: ON' : 'ARM AUTO'}
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
                             {/* 3. BID HISTORY PANEL */}
                             <div className="ipl-panel overflow-hidden">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 bg-[#07193c] pr-3">
@@ -1007,6 +1654,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             const audit = auditSquad(roster);
                             const isLead = bidder === t;
                             const isMine = myTeam === t;
+                            const isOut = isMine && userPassed;
 
                             return (
                                 <button
@@ -1020,16 +1668,21 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                             : isMine
                                                 ? 'bg-[#0b2759]/80 hover:bg-[#0f3473]'
                                                 : 'hover:bg-[#0b214a]/75'
-                                        }`}
+                                        } ${isOut && !isLead ? 'opacity-65' : ''}`}
                                 >
                                     {isMine && (
                                         <span className="absolute top-1 bottom-1 left-0.5 w-1 rounded-full bg-[#f5c542]" />
                                     )}
-                                    <div className="col-span-5 flex items-center gap-2">
+                                    <div className="col-span-5 flex items-center gap-1.5">
                                         <TeamShield team={t} size="sm" />
                                         <span className="font-mono text-xs font-black text-white">
                                             {t}
                                         </span>
+                                        {isOut && !isLead && (
+                                            <span className="rounded-sm bg-rose-500/20 px-1 py-0.5 font-mono text-[8px] font-black text-rose-300">
+                                                OUT
+                                            </span>
+                                        )}
                                     </div>
                                     <span className="col-span-3 text-right font-mono tabular-nums text-xs font-black text-[#f5c542]">
                                         {purses[t].toFixed(2)} Cr
@@ -1057,8 +1710,26 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 </aside>
             </div>
 
-            {/* FIXED BOTTOM BROADCAST ACTION BAR */}
-            <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+            {/* FIXED BOTTOM BROADCAST ACTION BAR + LIVE SQUAD ADVISOR */}
+            <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+                <div className="mx-auto mb-1.5 flex max-w-6xl flex-wrap items-center justify-between gap-2 rounded-sm border border-[#3898ff]/25 bg-[#07183b]/90 px-2.5 py-1 font-mono text-[10px]">
+                    <span className="truncate font-bold text-slate-200">
+                        <span className="text-[#00b8ff]">NEED:</span>{' '}
+                        {squadAdvice.needs.length > 0
+                            ? squadAdvice.needs.join(' · ')
+                            : 'BALANCED XI READY'}
+                    </span>
+                    <span className="flex items-center gap-2.5 tabular-nums text-slate-300">
+                        <span>
+                            OS LEFT: <b className="text-white">{squadAdvice.osLeft}</b>
+                        </span>
+                        <span>
+                            SAFE MAX:{' '}
+                            <b className="text-[#f5c542]">{formatCr(squadAdvice.safeMax)}</b>
+                        </span>
+                    </span>
+                </div>
+
                 <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-1.5 sm:gap-2">
                     <button
                         type="button"
@@ -1068,6 +1739,20 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     >
                         <Gavel className="h-4 w-4" />
                         {bidCtaLabel}
+                    </button>
+
+                    <button
+                        type="button"
+                        disabled={passDisabled}
+                        onClick={handlePassLot}
+                        title="Pass on this player (Hotkey: P) to fast-forward bots and close the lot"
+                        className={`hud-btn-secondary inline-flex items-center gap-1 px-3.5 py-3 font-mono text-xs ${userPassed
+                                ? 'border-rose-500/60 bg-rose-950/60 text-rose-300'
+                                : 'border-rose-400/45 text-rose-200 hover:border-rose-400'
+                            }`}
+                    >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>{userPassed ? 'OUT' : 'PASS'}</span>
                     </button>
 
                     <button
@@ -1102,11 +1787,11 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         type="button"
                         disabled={!currentPlayer || Boolean(banner)}
                         onClick={handleInstantSkip}
-                        title="Finish current lot immediately"
-                        className="hud-btn-secondary inline-flex items-center gap-1 px-3 py-3 font-mono text-xs text-slate-200"
+                        title="Skip player — AI teams automatically bid and sign at real market value"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#00b8ff]/50 px-3 py-3 font-mono text-xs text-[#00b8ff]"
                     >
                         <FastForward className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">FINISH LOT</span>
+                        <span className="hidden sm:inline">SKIP (AI)</span>
                     </button>
 
                     <button

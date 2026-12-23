@@ -8,12 +8,15 @@ import {
     Copy,
     Cpu,
     Crown,
+    Flame,
     Gavel,
+    Link2,
     Lock,
     LogOut,
     Play,
     Radio,
     Search,
+    Share2,
     Shield,
     Sliders,
     Trophy,
@@ -24,6 +27,14 @@ import {
     Zap,
 } from 'lucide-react';
 import { audio } from '../lib/audio';
+import {
+    buildInviteLink,
+    buildWhatsAppShareUrl,
+    clearJoinCodeFromUrl,
+    POOL_PRESETS,
+    readJoinCodeFromUrl,
+    type PoolPreset,
+} from '../lib/squadAdvisor';
 import { getActivePlan, getCapHit, useAuctionStore } from '../store/useAuctionStore';
 import {
     formatCr,
@@ -75,9 +86,11 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
     );
     const [roomName, setRoomName] = useState('TATA IPL MEGA AUCTION 2027');
     const [mode, setMode] = useState<RoomMode>('ai');
+    const [poolPreset, setPoolPreset] = useState<PoolPreset>('mega');
     const [retPlan, setRetPlan] = useState<RetentionPlanKey>('18_14_11');
     const [bidSec, setBidSec] = useState(8);
-    const [joinCode, setJoinCode] = useState('');
+    const [inviteCode, setInviteCode] = useState<string>(() => readJoinCodeFromUrl());
+    const [joinCode, setJoinCode] = useState<string>(() => readJoinCodeFromUrl());
     const [busy, setBusy] = useState(false);
     const [localError, setLocalError] = useState<string | null>(null);
 
@@ -96,6 +109,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
             name: cleanName,
             roomName: roomName.trim() || 'TATA IPL MEGA AUCTION 2027',
             mode,
+            poolPreset,
             selectedRetPlan: retPlan,
             ai_enabled: mode === 'ai',
             late_join: true,
@@ -117,7 +131,12 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
         try {
             audio.click();
             syncFormToStore(cleanName);
-            await store.createRoom();
+            await store.createRoom({
+                roomName: roomName.trim() || 'TATA IPL MEGA AUCTION 2027',
+                mode,
+                bidSec,
+                poolPreset,
+            });
         } catch (err: any) {
             setLocalError(err?.message || 'Failed to initialize auction room');
         } finally {
@@ -142,6 +161,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
             audio.click();
             syncFormToStore(cleanName, cleanCode);
             await store.joinRoom(cleanCode);
+            clearJoinCodeFromUrl();
+            setInviteCode('');
         } catch (err: any) {
             setLocalError(err?.message || 'Failed to join auction room');
         } finally {
@@ -158,7 +179,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                         <div className="flex flex-wrap items-center gap-2">
                             <span className="inline-flex items-center gap-1.5 rounded-sm bg-rose-600/20 px-2 py-0.5 text-[10px] font-black tracking-widest text-rose-400 uppercase ring-1 ring-rose-500/40">
                                 <span className="live-dot h-1.5 w-1.5 rounded-full bg-rose-500" />
-                                BROADCAST ENGINE v2.7
+                                BROADCAST ENGINE v3.0
                             </span>
                             <span className="rounded-sm bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider text-cyan-300 ring-1 ring-cyan-400/30">
                                 REAL-TIME MULTIPLAYER + AI
@@ -169,8 +190,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                         </h1>
                         <p className="max-w-xl text-xs leading-relaxed text-[var(--text-muted)]">
                             Live franchise war-room built on official mega-auction purse ceilings,
-                            sequential retention slabs, RTM match rules, and autonomous AI bidding
-                            tables.
+                            quick Mini/Blitz presets, proxy auto-bidding, RTM match rules, and
+                            accelerated unsold rounds.
                         </p>
                     </div>
 
@@ -214,6 +235,47 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                     >
                         <X className="h-4 w-4" />
                     </button>
+                </div>
+            )}
+
+            {inviteCode && (
+                <div className="hud-panel-gold hud-chamfer flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div>
+                        <div className="flex items-center gap-1.5 font-mono text-[10px] font-black tracking-widest text-[#f5c542] uppercase">
+                            <Link2 className="h-3.5 w-3.5" />
+                            ROOM INVITE LINK DETECTED
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-200">
+                            Ready to enter room{' '}
+                            <span className="font-mono font-black tracking-widest text-white">
+                                {inviteCode}
+                            </span>
+                            {!localName.trim()
+                                ? ' — enter your manager name below and click Join.'
+                                : '.'}
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            disabled={!localName.trim() || isLoading}
+                            onClick={() => handleJoin(inviteCode)}
+                            className="paddle-btn px-4 py-2 text-xs"
+                        >
+                            JOIN {inviteCode} NOW
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                clearJoinCodeFromUrl();
+                                setInviteCode('');
+                            }}
+                            className="hud-btn-secondary p-2 text-slate-300"
+                            title="Dismiss invite"
+                        >
+                            <X className="h-3.5 w-3.5" />
+                        </button>
+                    </div>
                 </div>
             )}
 
@@ -401,6 +463,45 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                         )}
                     </div>
 
+                    {/* PHASE 2: QUICK-FORMAT POOL PRESETS (MEGA / MINI / BLITZ) */}
+                    <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                            <label className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-widest text-amber-300 uppercase">
+                                <Flame className="h-3.5 w-3.5 text-amber-400" />
+                                Pool Size &amp; Match Length
+                            </label>
+                            <span className="font-mono text-[10px] text-slate-400">
+                                ROLE-BALANCED STAR SELECTION
+                            </span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2">
+                            {POOL_PRESETS.map((preset) => (
+                                <button
+                                    key={preset.key}
+                                    type="button"
+                                    onClick={() => {
+                                        audio.click();
+                                        setPoolPreset(preset.key);
+                                    }}
+                                    className={`rounded-sm border p-2.5 text-left transition ${poolPreset === preset.key
+                                            ? 'border-[#f5c542] bg-[#f5c542]/15 text-white ring-1 ring-[#f5c542]/45'
+                                            : 'border-white/10 bg-black/40 text-slate-300 hover:border-white/25'
+                                        }`}
+                                >
+                                    <div className="flex items-center justify-between font-mono text-xs font-black">
+                                        <span>{preset.label}</span>
+                                        <span className="text-[9px] text-[#00b8ff]">
+                                            {preset.duration}
+                                        </span>
+                                    </div>
+                                    <div className="mt-0.5 font-mono text-[10px] font-bold text-[#f5c542]">
+                                        {preset.countLabel}
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
                     {/* SEGMENTED HAMMER COUNTDOWN SELECTOR */}
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
@@ -442,7 +543,9 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                         className="paddle-btn flex w-full items-center justify-center gap-2 py-3.5 text-sm"
                     >
                         <Gavel className="h-4 w-4" />
-                        {isLoading ? 'INITIALIZING AUCTION HALL...' : 'OPEN AUCTION ROOM'}
+                        {isLoading
+                            ? 'INITIALIZING AUCTION HALL...'
+                            : `OPEN ${poolPreset.toUpperCase()} AUCTION ROOM`}
                     </button>
                 </section>
 
@@ -552,7 +655,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                         Offline vs AI Arena
                                     </div>
                                     <div className="text-[10px] text-[var(--text-muted)]">
-                                        Zero-latency 10-team or 3-team local broadcast simulation
+                                        Mega / Mini / Blitz presets with auto-save &amp; proxy auto-bid
                                     </div>
                                 </div>
                             </div>
@@ -616,6 +719,7 @@ export function LobbyScreen() {
     const leaveRoom = useAuctionStore((s) => s.leaveRoom);
 
     const [copied, setCopied] = useState(false);
+    const [linkCopied, setLinkCopied] = useState(false);
     const [busy, setBusy] = useState(false);
     const [localError, setLocalError] = useState<string | null>(null);
     const [showRetention, setShowRetention] = useState(false);
@@ -650,6 +754,17 @@ export function LobbyScreen() {
         }
     };
 
+    const handleCopyInviteLink = async () => {
+        try {
+            await navigator.clipboard.writeText(buildInviteLink(room.code));
+            setLinkCopied(true);
+            audio.click();
+            setTimeout(() => setLinkCopied(false), 1800);
+        } catch {
+            // ignore clipboard errors
+        }
+    };
+
     return (
         <div className="mx-auto max-w-5xl space-y-4 px-3 py-4 pb-14">
             {/* ROOM BROADCAST HEADER */}
@@ -669,7 +784,7 @@ export function LobbyScreen() {
                                         : 'CLASSIC MULTIPLAYER'}
                             </span>
                             <span className="font-mono text-[10px] text-slate-400">
-                                TIMER: {room.bid_sec || 8}S
+                                POOL: {roomPlayers.length} PLAYERS · TIMER: {room.bid_sec || 8}S
                             </span>
                         </div>
                         <h2 className="font-broadcast mt-1 text-3xl leading-none font-bold text-white sm:text-4xl">
@@ -677,11 +792,12 @@ export function LobbyScreen() {
                         </h2>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <button
                             type="button"
                             onClick={handleCopyCode}
                             className="inline-flex items-center gap-2 rounded-sm border border-amber-400/60 bg-black/60 px-4 py-2 font-mono text-base font-black tracking-[0.2em] text-amber-300 transition hover:bg-amber-500/15 active:scale-95"
+                            title="Copy room code"
                         >
                             {room.code}
                             {copied ? (
@@ -690,6 +806,32 @@ export function LobbyScreen() {
                                 <Copy className="h-4 w-4" />
                             )}
                         </button>
+                        <button
+                            type="button"
+                            onClick={handleCopyInviteLink}
+                            className="hud-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 font-mono text-[11px] text-[#00b8ff]"
+                            title="Copy direct join link"
+                        >
+                            {linkCopied ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            ) : (
+                                <Link2 className="h-3.5 w-3.5" />
+                            )}
+                            <span className="hidden sm:inline">
+                                {linkCopied ? 'LINK COPIED' : 'COPY LINK'}
+                            </span>
+                        </button>
+                        <a
+                            href={buildWhatsAppShareUrl(room.code, room.name)}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={() => audio.click()}
+                            className="inline-flex items-center gap-1.5 rounded-sm border border-emerald-400/60 bg-emerald-600/20 px-3 py-2 font-mono text-[11px] font-black text-emerald-300 uppercase transition hover:bg-emerald-600/35"
+                            title="Share invite on WhatsApp"
+                        >
+                            <Share2 className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">WHATSAPP</span>
+                        </a>
                         <button
                             type="button"
                             onClick={() => {
@@ -929,7 +1071,6 @@ export function RetentionScreen({
         plan.key === '18_14_8' ? [18, 14, 8, 18, 14, 8] : [18, 14, 11, 18, 14, 8];
     const orderedPids = myTeam ? retainedOrder[`${room.code}:${myTeam}`] ?? [] : [];
 
-    // Deduplicated retained entries preserving exact click order (Slot 1..6)
     const retainedByPid = new Map<string, { pid: string; name: string; cost: number; role: string }>();
     for (const rp of roomPlayers) {
         if (rp.team === myTeam && (rp.is_retained || rp.status === 'retained')) {
@@ -985,7 +1126,6 @@ export function RetentionScreen({
 
     return (
         <div className="mx-auto max-w-5xl space-y-4 px-3 py-4 pb-14">
-            {/* TOP RETENTION TELEMETRY BAR */}
             <div className="hud-panel-gold hud-chamfer hud-scanline p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -1012,7 +1152,6 @@ export function RetentionScreen({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                        {/* SLAB PLAN SWITCHER */}
                         <div className="flex rounded-sm border border-white/15 bg-black/55 p-0.5 font-mono text-[10px] font-black">
                             <button
                                 type="button"
@@ -1062,7 +1201,6 @@ export function RetentionScreen({
                     </div>
                 </div>
 
-                {/* LIVE PURSE & RTM METER */}
                 <div className="mt-4 grid grid-cols-1 gap-3 border-t border-white/10 pt-3 sm:grid-cols-12 sm:items-center">
                     <div className="sm:col-span-6">
                         <div className="mb-1 flex items-center justify-between font-mono text-[11px]">
@@ -1109,7 +1247,6 @@ export function RetentionScreen({
                 </div>
             )}
 
-            {/* 6-SLOT SEQUENTIAL BOARD */}
             <div className="hud-panel p-4">
                 <div className="mb-2.5 flex items-center justify-between">
                     <span className="text-[11px] font-black tracking-widest text-cyan-300 uppercase">
@@ -1175,7 +1312,6 @@ export function RetentionScreen({
                 </div>
             </div>
 
-            {/* PLAYER ROSTER FILTER + SELECTION LIST */}
             <div className="hud-panel space-y-3 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="relative flex-1 min-w-[200px]">
@@ -1301,7 +1437,6 @@ export function RetentionScreen({
                     })}
                 </div>
 
-                {/* ACTION COMMAND BAR */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
                     {myTeam && !myRoomTeam?.ret_done ? (
                         <button
