@@ -55,6 +55,7 @@ import {
     type PoolTrackerEntry,
     type PoolTrackerTab,
 } from './AuctionPoolDrawer';
+import { PostAuctionHub, type PostAuctionTab } from './PostAuctionHub';
 
 interface OfflineSold {
     pid: number | string;
@@ -253,6 +254,11 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         tab: 'upcoming',
     });
 
+    const [finaleHub, setFinaleHub] = useState<{ open: boolean; tab: PostAuctionTab }>({
+        open: false,
+        tab: 'pitch',
+    });
+
     const [franchiseModal, setFranchiseModal] = useState<{
         open: boolean;
         team: TeamCode | null;
@@ -357,6 +363,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setProxyNotice(null);
         setSelectedUnsoldIds([]);
         setPoolDrawer({ open: false, tab: 'upcoming' });
+        setFinaleHub({ open: false, tab: 'pitch' });
         setFranchiseModal({ open: false, team: null, mode: 'overview' });
         setStarted(true);
     };
@@ -388,6 +395,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setProxyCap(0);
         setProxyNotice(null);
         setPoolDrawer({ open: false, tab: 'upcoming' });
+        setFinaleHub({ open: false, tab: 'pitch' });
         setFranchiseModal({ open: false, team: null, mode: 'overview' });
         setStarted(true);
     };
@@ -713,7 +721,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         const onKeyDown = (e: KeyboardEvent) => {
             const tag = (e.target as HTMLElement | null)?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-            const modalBlocking = franchiseModal.open || poolDrawer.open;
+            const modalBlocking = franchiseModal.open || poolDrawer.open || finaleHub.open;
 
             if (e.code === 'Space' && !modalBlocking) {
                 e.preventDefault();
@@ -733,7 +741,15 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [started, franchiseModal.open, poolDrawer.open, placeUserBid, handlePassLot, myTeam]);
+    }, [
+        started,
+        franchiseModal.open,
+        poolDrawer.open,
+        finaleHub.open,
+        placeUserBid,
+        handlePassLot,
+        myTeam,
+    ]);
 
     // Smart AI-mode Skip Lot: simulates fair market AI bidding & awards to winning AI team (or Unsold)
     const handleInstantSkip = () => {
@@ -1334,6 +1350,18 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         <Users className="h-3.5 w-3.5 text-[#f5c542]" />
                         FRANCHISES
                     </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            audio.click();
+                            setFinaleHub({ open: true, tab: 'pitch' });
+                        }}
+                        title="Open Pitch Playing XI Builder, PNG Poster, Auction Awards & Playoff Simulator"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/50 px-2.5 py-1.5 text-[10px] text-[#f5c542]"
+                    >
+                        <Trophy className="h-3.5 w-3.5" />
+                        XI &amp; PLAYOFFS
+                    </button>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1396,15 +1424,36 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             <div className="ipl-panel-accent space-y-4 p-8 text-center">
                                 <Trophy className="mx-auto h-12 w-12 text-[#f5c542]" />
                                 <div className="font-broadcast text-5xl leading-none font-bold text-white">
-                                    AUCTION CONCLUDED
+                                    AUCTION <span className="text-[#f5c542]">CONCLUDED</span>
                                 </div>
-                                <p className="text-xs text-[var(--text-muted)]">
+                                <p className="mx-auto max-w-md text-xs text-[var(--text-muted)]">
                                     {TEAM_NAMES[myTeam]} acquired{' '}
                                     <b className="text-white">{myAudit.total} players</b> with{' '}
                                     <b className="text-[#f5c542]">{formatCr(purses[myTeam])}</b>{' '}
-                                    remaining.
+                                    remaining. Build your Pitch XI, download your PNG Squad Poster,
+                                    or simulate the IPL Playoff Bracket.
                                 </p>
                                 <div className="flex flex-wrap justify-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            audio.click();
+                                            setFinaleHub({ open: true, tab: 'pitch' });
+                                        }}
+                                        className="paddle-btn px-6 py-3 text-xs"
+                                    >
+                                        PITCH XI · POSTER · PLAYOFFS
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            audio.click();
+                                            setFinaleHub({ open: true, tab: 'awards' });
+                                        }}
+                                        className="hud-btn-secondary border-[#f5c542]/55 px-5 py-3 text-xs text-[#f5c542]"
+                                    >
+                                        AUCTION AWARDS
+                                    </button>
                                     <button
                                         type="button"
                                         onClick={() =>
@@ -1414,7 +1463,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                                 mode: 'overview',
                                             })
                                         }
-                                        className="paddle-btn px-6 py-3 text-xs"
+                                        className="hud-btn-secondary px-5 py-3 text-xs"
                                     >
                                         FRANCHISE OVERVIEW
                                     </button>
@@ -1428,7 +1477,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                     <button
                                         type="button"
                                         onClick={startOfflineAuction}
-                                        className="hud-btn-secondary px-6 py-3 text-xs"
+                                        className="hud-btn-secondary px-5 py-3 text-xs"
                                     >
                                         NEW AUCTION
                                     </button>
@@ -1982,6 +2031,16 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     initialTab={poolDrawer.tab}
                     entries={offlinePoolEntries}
                     onClose={() => setPoolDrawer((s) => ({ ...s, open: false }))}
+                />
+            )}
+
+            {finaleHub.open && (
+                <PostAuctionHub
+                    open={finaleHub.open}
+                    initialTab={finaleHub.tab}
+                    franchises={franchiseOverviewList}
+                    myTeam={myTeam}
+                    onClose={() => setFinaleHub((s) => ({ ...s, open: false }))}
                 />
             )}
         </div>

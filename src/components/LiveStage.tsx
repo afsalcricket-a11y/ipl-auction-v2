@@ -52,6 +52,7 @@ import {
     type PoolTrackerEntry,
     type PoolTrackerTab,
 } from './AuctionPoolDrawer';
+import { PostAuctionHub, type PostAuctionTab } from './PostAuctionHub';
 
 function splitPlayerName(fullName: string): { first: string; last: string } {
     const parts = (fullName || 'Unknown Player').trim().split(/\s+/);
@@ -517,6 +518,10 @@ export function LiveStage() {
         open: false,
         tab: 'upcoming',
     });
+    const [finaleHub, setFinaleHub] = useState<{ open: boolean; tab: PostAuctionTab }>({
+        open: false,
+        tab: 'pitch',
+    });
     const [franchiseModal, setFranchiseModal] = useState<{
         open: boolean;
         team: TeamCode | null;
@@ -724,7 +729,7 @@ export function LiveStage() {
             const st = useAuctionStore.getState();
             const mt = st.getMyTeam();
             const alreadyPassed = Boolean(mt && st.passedTeams.includes(mt));
-            const modalBlocking = franchiseModal.open || poolDrawer.open;
+            const modalBlocking = franchiseModal.open || poolDrawer.open || finaleHub.open;
 
             if (e.code === 'Space' && !modalBlocking) {
                 e.preventDefault();
@@ -744,7 +749,7 @@ export function LiveStage() {
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [franchiseModal.open, poolDrawer.open, placeBid, passLot, getMyTeam]);
+    }, [franchiseModal.open, poolDrawer.open, finaleHub.open, placeBid, passLot, getMyTeam]);
 
     const franchiseOverviewList = useMemo<FranchiseOverviewData[]>(() => {
         return TEAMS.map((team) => ({
@@ -827,7 +832,7 @@ export function LiveStage() {
     const unsoldCount = poolTrackerEntries.filter((e) => e.status === 'unsold').length;
     const upcomingCount = poolTrackerEntries.filter((e) => e.status === 'upcoming').length;
 
-    // ==================== AUCTION ENDED + ACCELERATED UNSOLD ROUND DESK ====================
+    // ==================== AUCTION ENDED + PHASE 3 FINALE STUDIO + ACCELERATED ROUND ====================
     if (room.status === 'ended') {
         const toggleUnsoldSelection = (pidStr: string) => {
             setSelectedUnsoldIds((prev) =>
@@ -843,10 +848,30 @@ export function LiveStage() {
                         AUCTION <span className="text-[#f5c542]">CONCLUDED</span>
                     </div>
                     <p className="mx-auto max-w-md text-xs text-[var(--text-muted)]">
-                        All sets are complete. Review final franchise rosters, inspect Sold / Unsold
-                        lists, launch an Accelerated Unsold Round, or simulate the season.
+                        All sets are complete. Build your Pitch Playing XI, download your PNG Squad
+                        Poster, view Auction Awards, or simulate the full IPL Playoff Bracket.
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                audio.click();
+                                setFinaleHub({ open: true, tab: 'pitch' });
+                            }}
+                            className="paddle-btn px-6 py-3 text-xs"
+                        >
+                            PITCH XI · POSTER · PLAYOFFS
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                audio.click();
+                                setFinaleHub({ open: true, tab: 'awards' });
+                            }}
+                            className="hud-btn-secondary border-[#f5c542]/55 px-5 py-3 text-xs text-[#f5c542]"
+                        >
+                            AUCTION AWARDS
+                        </button>
                         <button
                             type="button"
                             onClick={() =>
@@ -856,7 +881,7 @@ export function LiveStage() {
                                     mode: 'overview',
                                 })
                             }
-                            className="paddle-btn px-6 py-3 text-xs"
+                            className="hud-btn-secondary px-5 py-3 text-xs"
                         >
                             FRANCHISE OVERVIEW
                         </button>
@@ -870,9 +895,9 @@ export function LiveStage() {
                         <button
                             type="button"
                             onClick={() => setActiveTab('sq')}
-                            className="hud-btn-secondary px-6 py-3 text-xs"
+                            className="hud-btn-secondary px-5 py-3 text-xs"
                         >
-                            PLAYING XI &amp; SIMULATOR
+                            SQUAD ROOM
                         </button>
                     </div>
                 </div>
@@ -1010,6 +1035,16 @@ export function LiveStage() {
                         initialTab={poolDrawer.tab}
                         entries={poolTrackerEntries}
                         onClose={() => setPoolDrawer((s) => ({ ...s, open: false }))}
+                    />
+                )}
+
+                {finaleHub.open && (
+                    <PostAuctionHub
+                        open={finaleHub.open}
+                        initialTab={finaleHub.tab}
+                        franchises={franchiseOverviewList}
+                        myTeam={myTeam}
+                        onClose={() => setFinaleHub((s) => ({ ...s, open: false }))}
                     />
                 )}
             </div>
@@ -1231,6 +1266,18 @@ export function LiveStage() {
                     >
                         <Users className="h-3.5 w-3.5 text-[#f5c542]" />
                         FRANCHISES
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            audio.click();
+                            setFinaleHub({ open: true, tab: 'pitch' });
+                        }}
+                        title="Open Pitch Playing XI Builder, PNG Poster, Auction Awards & Playoff Simulator"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/50 px-2.5 py-1.5 text-[10px] text-[#f5c542]"
+                    >
+                        <Trophy className="h-3.5 w-3.5" />
+                        XI &amp; PLAYOFFS
                     </button>
                 </div>
 
@@ -1856,6 +1903,16 @@ export function LiveStage() {
                     initialTab={poolDrawer.tab}
                     entries={poolTrackerEntries}
                     onClose={() => setPoolDrawer((s) => ({ ...s, open: false }))}
+                />
+            )}
+
+            {finaleHub.open && (
+                <PostAuctionHub
+                    open={finaleHub.open}
+                    initialTab={finaleHub.tab}
+                    franchises={franchiseOverviewList}
+                    myTeam={myTeam}
+                    onClose={() => setFinaleHub((s) => ({ ...s, open: false }))}
                 />
             )}
         </div>
