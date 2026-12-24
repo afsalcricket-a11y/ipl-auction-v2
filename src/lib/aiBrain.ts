@@ -1,6 +1,7 @@
 import {
     nextBidIncrement,
     type Player,
+    type RetentionPlan,
     type RetentionRow,
     type RoomPlayer,
     type RoomTeam,
@@ -9,7 +10,6 @@ import {
 
 const OFFICIAL_BASE_SLABS = [0.3, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0] as const;
 
-// Known IPL franchise captains / marquee leaders used for AI leadership analysis
 const KNOWN_LEADERS = new Set([
     'virat kohli',
     'rohit sharma',
@@ -84,12 +84,24 @@ export interface SquadAudit {
     avgRating: number;
 }
 
+export interface ShortlistBidEntry {
+    team: TeamCode;
+    maxBid: number;
+}
+
 export interface AiSetSale {
     pid: string;
     player: Player;
     team: TeamCode;
     price: number;
     reason: string;
+    usedRtm?: boolean;
+}
+
+export interface AiRetentionPick {
+    pid: string;
+    player: Player;
+    cost: number;
 }
 
 function normName(name?: string | null): string {
@@ -97,6 +109,15 @@ function normName(name?: string | null): string {
         .trim()
         .toLowerCase()
         .replace(/\s+/g, ' ');
+}
+
+function getRoleBucket(player: Player): 'wk' | 'ar' | 'spin' | 'pace' | 'bat' {
+    const role = (player.role || '').toLowerCase();
+    if (role.includes('wk')) return 'wk';
+    if (role.includes('all')) return 'ar';
+    if (role.includes('spin')) return 'spin';
+    if (role.includes('bowler') || role.includes('pace')) return 'pace';
+    return 'bat';
 }
 
 export function isCaptainCandidate(player?: Player | null): boolean {
@@ -140,7 +161,6 @@ function snapToOfficialSlab(valueCr: number): number {
     return best;
 }
 
-// Single source of truth for player base prices across the entire app (fixes ₹30L marquee bugs)
 export function resolveBasePriceCr(raw?: any): number {
     if (!raw) return 0.5;
 
@@ -208,11 +228,11 @@ export function auditSquad(rosterPlayers: Player[]): SquadAudit {
         if (isCaptainCandidate(p)) captains++;
         if (safeRating >= 88) marqueeStars++;
 
-        const role = (p.role || '').toLowerCase();
-        if (role.includes('wk')) wk++;
-        else if (role.includes('all')) ar++;
-        else if (role.includes('spin')) spin++;
-        else if (role.includes('bowler') || role.includes('pace')) pace++;
+        const bucket = getRoleBucket(p);
+        if (bucket === 'wk') wk++;
+        else if (bucket === 'ar') ar++;
+        else if (bucket === 'spin') spin++;
+        else if (bucket === 'pace') pace++;
         else bat++;
     }
 
@@ -472,6 +492,150 @@ export function evaluateFranchiseBid(params: {
     };
 }
 
+// ==================== AI AUTO-RETENTION (MEGA RETENTION + AI) ====================
+export function chooseAiRetentions(params: {
+    team: TeamCode;
+    catalog: Player[];
+    plan: RetentionPlan;
+    takenPids: Set<string>;
+    takenNames: Set<string>;
+}): {
+    entries: AiRetentionPick[];
+    totalCost: number;
+    remainingPurse: number;
+    rtmLeft: number;
+} {
+    const { team, catalog, plan, takenPids, takenNames } = params;
+    const slabs =
+        plan.key === '18_14_8' ? [18, 14, 8, 18, 14, 8] : [18, 14, 11, 18, 14, 8];
+
+    const candidates = catalog
+        .filter((p) => {
+            const pidStr = String(p.id);
+            const nKey = normName(p.name);
+            if (!pidStr || takenPids.has(pidStr) || (nKey && takenNames.has(nKey))) {
+                return false;
+            }
+            const prev = (p.prev_team || p.team26 || p.cur_team || '').toUpperCase();
+            return prev === team;
+        })
+        .sort((a, b) => {
+            const score = (p: Player) => {
+                const isOs =
+                    Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india';
+                const bucket = getRoleBucket(p);
+                let s = Number(p.rating ?? 78);
+                if (!isOs) s += 3.5;
+                if (isCaptainCandidate(p)) s += 2.5;
+                if (bucket === 'ar' || bucket === 'wk') s += 2.0;
+                return s;
+            };
+            return score(b) - score(a);
+        });
+
+    const entries: AiRetentionPick[] = [];
+    let purse = 120;
+    let osCount = 0;
+    const roleCount: Record<string, number> = { wk: 0, bat: 0, ar: 0, pace: 0, spin: 0 };
+
+    for (const p of candidates) {
+        if (entries.length >= 5) break; // Keep at least 1 RTM card for live auction
+        const isOs = Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india';
+        if (isOs && osCount >= 2) continue;
+
+        const bucket = getRoleBucket(p);
+        if ((roleCount[bucket] ?? 0) >= 2) continue;
+
+        const cost = slabs[entries.length] ?? 8;
+        const econ = getTierEconomics(
+            Number(p.rating ?? 78),
+            resolveBasePriceCr(p),
+            resolveSetNumber(p)
+        );
+        const perceivedValue = econ.fairValue * stableAffinity(team, p.id);
+
+        // Only retain if player justifies the slab cost; otherwise save purse + RTM
+        if (perceivedValue < cost * 0.75) continue;
+        if (purse - cost < 45) continue;
+
+        entries.push({ pid: String(p.id), player: p, cost });
+        purse = Number((purse - cost).toFixed(2));
+        if (isOs) osCount++;
+        roleCount[bucket] = (roleCount[bucket] ?? 0) + 1;
+    }
+
+    const totalCost = Number((120 - purse).toFixed(2));
+    return {
+        entries,
+        totalCost,
+        remainingPurse: purse,
+        rtmLeft: Math.max(0, 6 - entries.length),
+    };
+}
+
+// ==================== SMART AI RTM STAGE 1 & STAGE 2 ====================
+export function evaluateAiRtmStage1(params: {
+    team: TeamCode;
+    player: Player;
+    purse: number;
+    rtmLeft: number;
+    rosterPlayers: Player[];
+    currentBid: number;
+    remainingPlayersCount: number;
+}): { useRtm: boolean; raiseTo: number } {
+    const { team, player, purse, rtmLeft, rosterPlayers, currentBid, remainingPlayersCount } =
+        params;
+
+    if (rtmLeft <= 0 || purse < currentBid) {
+        return { useRtm: false, raiseTo: currentBid };
+    }
+
+    const ev = evaluateFranchiseBid({
+        team,
+        player,
+        purse,
+        rosterPlayers,
+        currentBid,
+        currentBidder: null,
+        remainingPlayersCount,
+    });
+
+    // 12% loyalty allowance for retaining an ex-franchise core player
+    const rtmCap = Number((ev.maxValuation * 1.12).toFixed(2));
+    if (ev.maxValuation <= 0 || currentBid > rtmCap) {
+        return { useRtm: false, raiseTo: currentBid };
+    }
+
+    // Smart counter-offer: push 1 increment if comfortably inside valuation
+    const step = nextBidIncrement(currentBid);
+    const hiked = Number((currentBid + step).toFixed(2));
+    const raiseTo = hiked <= rtmCap && purse >= hiked ? hiked : Number(currentBid.toFixed(2));
+    return { useRtm: true, raiseTo };
+}
+
+export function evaluateAiRtmStage2(params: {
+    team: TeamCode;
+    player: Player;
+    purse: number;
+    rosterPlayers: Player[];
+    counterPrice: number;
+    remainingPlayersCount: number;
+}): { accept: boolean } {
+    const { team, player, purse, rosterPlayers, counterPrice, remainingPlayersCount } = params;
+    if (purse < counterPrice) return { accept: false };
+
+    const ev = evaluateFranchiseBid({
+        team,
+        player,
+        purse,
+        rosterPlayers,
+        currentBid: counterPrice,
+        currentBidder: null,
+        remainingPlayersCount,
+    });
+    return { accept: ev.maxValuation >= counterPrice };
+}
+
 function getTeamRosterPlayers(
     team: TeamCode,
     roomPlayers: RoomPlayer[],
@@ -554,7 +718,7 @@ export function pickBestAiDecision(params: {
     return { team: chosen.team, nextBid: chosen.nextBid, reason: chosen.reason };
 }
 
-// Instant fair-market AI resolution when the host/user skips a single player in AI mode
+// Instant fair-market resolution combining Human Shortlist Auto-Bids + AI Valuations + Smart AI RTM
 export function simulateAiInstantResolution(params: {
     aiTeams: TeamCode[];
     player: Player;
@@ -565,7 +729,10 @@ export function simulateAiInstantResolution(params: {
     currentBid: number;
     currentBidder: TeamCode | null;
     remainingPlayersCount?: number;
-}): { winner: TeamCode | null; finalPrice: number; reason: string } {
+    shortlistBids?: ShortlistBidEntry[];
+    enableRtm?: boolean;
+    rtmByTeam?: Partial<Record<TeamCode, number>>;
+}): { winner: TeamCode | null; finalPrice: number; reason: string; usedRtm?: boolean } {
     const {
         aiTeams,
         player,
@@ -575,9 +742,13 @@ export function simulateAiInstantResolution(params: {
         retention,
         currentBid,
         currentBidder,
+        shortlistBids = [],
+        enableRtm = false,
+        rtmByTeam = {},
     } = params;
 
     const base = resolveBasePriceCr(player);
+    const isOs = Boolean(player.is_overseas) || (player.country || '').toLowerCase() !== 'india';
     const remainingCount =
         typeof params.remainingPlayersCount === 'number'
             ? params.remainingPlayersCount
@@ -589,25 +760,54 @@ export function simulateAiInstantResolution(params: {
                     (rp.status === 'pending' || rp.status === 'upcoming')
             ).length;
 
-    const valuations = aiTeams
-        .map((team) => {
-            const rt = roomTeams.find((x) => x.team === team);
-            const purse = Number(rt?.purse ?? 120);
-            const rosterPlayers = getTeamRosterPlayers(team, roomPlayers, playersMap, retention);
-            const ev = evaluateFranchiseBid({
-                team,
-                player,
-                purse,
-                rosterPlayers,
-                currentBid: base,
-                currentBidder: null,
-                remainingPlayersCount: remainingCount,
-            });
-            return { team, maxVal: ev.maxValuation, reason: ev.reason };
-        })
-        .filter((x) => x.maxVal >= base)
-        .sort((a, b) => b.maxVal - a.maxVal);
+    const valByTeam = new Map<TeamCode, { team: TeamCode; maxVal: number; reason: string }>();
 
+    // 1. Add Human Shortlist Auto-Bidders (respecting purse, 25-squad & 8-overseas caps)
+    for (const sl of shortlistBids) {
+        const rt = roomTeams.find((x) => x.team === sl.team);
+        const purse = Number(rt?.purse ?? 120);
+        const roster = getTeamRosterPlayers(sl.team, roomPlayers, playersMap, retention);
+        const audit = auditSquad(roster);
+        if (audit.total >= SQUAD_TARGET.maxTotal) continue;
+        if (isOs && audit.os >= SQUAD_TARGET.maxOs) continue;
+        const reserve = Math.max(0, SQUAD_TARGET.minTotal - audit.total - 1) * 0.25;
+        const spendable = Math.max(0, Number((purse - reserve).toFixed(2)));
+        const cap = Number(Math.min(sl.maxBid, spendable).toFixed(2));
+        if (cap >= base) {
+            const existing = valByTeam.get(sl.team);
+            if (!existing || cap > existing.maxVal) {
+                valByTeam.set(sl.team, {
+                    team: sl.team,
+                    maxVal: cap,
+                    reason: `${sl.team} Shortlist Auto-Bid (max ₹${cap.toFixed(2)}Cr)`,
+                });
+            }
+        }
+    }
+
+    // 2. Add AI Franchise Valuations
+    for (const team of aiTeams) {
+        const rt = roomTeams.find((x) => x.team === team);
+        const purse = Number(rt?.purse ?? 120);
+        const rosterPlayers = getTeamRosterPlayers(team, roomPlayers, playersMap, retention);
+        const ev = evaluateFranchiseBid({
+            team,
+            player,
+            purse,
+            rosterPlayers,
+            currentBid: base,
+            currentBidder: null,
+            remainingPlayersCount: remainingCount,
+        });
+        if (ev.maxValuation >= base) {
+            const existing = valByTeam.get(team);
+            if (!existing || ev.maxValuation > existing.maxVal) {
+                valByTeam.set(team, { team, maxVal: ev.maxValuation, reason: ev.reason });
+            }
+        }
+    }
+
+    const valuations = Array.from(valByTeam.values()).sort((a, b) => b.maxVal - a.maxVal);
     const startPrice = currentBidder ? Math.max(base, Number(currentBid || base)) : base;
 
     const resolveBattlePrice = (
@@ -626,25 +826,62 @@ export function simulateAiInstantResolution(params: {
         return Number(Math.min(winnerCap, price).toFixed(2));
     };
 
+    const maybeApplyAiRtm = (
+        winner: TeamCode,
+        price: number,
+        reason: string
+    ): { winner: TeamCode; finalPrice: number; reason: string; usedRtm?: boolean } => {
+        if (!enableRtm) return { winner, finalPrice: price, reason, usedRtm: false };
+        const prevTeam = (player.prev_team || player.team26 || player.cur_team || '').toUpperCase() as TeamCode;
+        if (!prevTeam || prevTeam === winner || !aiTeams.includes(prevTeam)) {
+            return { winner, finalPrice: price, reason, usedRtm: false };
+        }
+        const rt = roomTeams.find((x) => x.team === prevTeam);
+        const purse = Number(rt?.purse ?? 120);
+        const rtmLeft =
+            typeof rtmByTeam[prevTeam] === 'number'
+                ? Number(rtmByTeam[prevTeam])
+                : Number(rt?.rtm ?? rt?.rtm_left ?? 0);
+        const roster = getTeamRosterPlayers(prevTeam, roomPlayers, playersMap, retention);
+        const dec = evaluateAiRtmStage1({
+            team: prevTeam,
+            player,
+            purse,
+            rtmLeft,
+            rosterPlayers: roster,
+            currentBid: price,
+            remainingPlayersCount: remainingCount,
+        });
+        if (dec.useRtm) {
+            return {
+                winner: prevTeam,
+                finalPrice: price,
+                reason: `${prevTeam} exercised Smart RTM`,
+                usedRtm: true,
+            };
+        }
+        return { winner, finalPrice: price, reason, usedRtm: false };
+    };
+
     if (!currentBidder) {
         if (valuations.length === 0) {
-            return { winner: null, finalPrice: 0, reason: 'No AI franchise interested' };
+            return { winner: null, finalPrice: 0, reason: 'No bids placed' };
         }
         if (valuations.length === 1) {
-            return {
-                winner: valuations[0].team,
-                finalPrice: base,
-                reason: `${valuations[0].team} picked at base price`,
-            };
+            return maybeApplyAiRtm(
+                valuations[0].team,
+                base,
+                `${valuations[0].team} acquired at base price`
+            );
         }
         const top1 = valuations[0];
         const top2 = valuations[1];
         const battlePrice = resolveBattlePrice(base, top2.maxVal, top1.maxVal);
-        return {
-            winner: top1.team,
-            finalPrice: battlePrice,
-            reason: `${top1.team} won AI bidding war over ${top2.team}`,
-        };
+        return maybeApplyAiRtm(
+            top1.team,
+            battlePrice,
+            `${top1.team} won bidding war over ${top2.team}`
+        );
     }
 
     const nextOverLeader = Number((startPrice + nextBidIncrement(startPrice)).toFixed(2));
@@ -653,38 +890,31 @@ export function simulateAiInstantResolution(params: {
     );
 
     if (challengers.length === 0) {
-        return {
-            winner: currentBidder,
-            finalPrice: startPrice,
-            reason: `${currentBidder} won unchallenged`,
-        };
+        return maybeApplyAiRtm(currentBidder, startPrice, `${currentBidder} won unchallenged`);
     }
 
-    const leaderAi = valuations.find((v) => v.team === currentBidder);
-    const contenders = leaderAi ? [leaderAi, ...challengers] : challengers;
+    const leaderEntry = valuations.find((v) => v.team === currentBidder);
+    const contenders = leaderEntry ? [leaderEntry, ...challengers] : challengers;
     contenders.sort((a, b) => b.maxVal - a.maxVal);
 
     const top1 = contenders[0];
     const top2 = contenders[1];
 
     if (!top2) {
-        return {
-            winner: top1.team,
-            finalPrice: top1.team === currentBidder ? startPrice : nextOverLeader,
-            reason: `${top1.team} won at market bid`,
-        };
+        const finalPrice = top1.team === currentBidder ? startPrice : nextOverLeader;
+        return maybeApplyAiRtm(top1.team, finalPrice, `${top1.team} won at market bid`);
     }
 
     const battleFloor = top1.team === currentBidder ? startPrice : nextOverLeader;
     const battlePrice = resolveBattlePrice(battleFloor, top2.maxVal, top1.maxVal);
-    return {
-        winner: top1.team,
-        finalPrice: battlePrice,
-        reason: `${top1.team} won AI bidding war over ${top2.team}`,
-    };
+    return maybeApplyAiRtm(
+        top1.team,
+        battlePrice,
+        `${top1.team} won bidding war over ${top2.team}`
+    );
 }
 
-// Simulate AI teams drafting an entire skipped set dynamically by need, role gaps & ₹120 Cr budget
+// Simulate an entire skipped set dynamically using Human Shortlists + AI Valuations + Smart AI RTM
 export function simulateAiSetResolution(params: {
     aiTeams: TeamCode[];
     setPlayers: Player[];
@@ -696,10 +926,13 @@ export function simulateAiSetResolution(params: {
     currentBid?: number;
     currentBidder?: TeamCode | null;
     remainingPoolAfterSet?: number;
+    shortlistByPid?: Record<string, ShortlistBidEntry[]>;
+    enableRtm?: boolean;
 }): {
     sales: AiSetSale[];
     unsoldPids: string[];
     updatedPurses: Partial<Record<TeamCode, number>>;
+    updatedRtms: Partial<Record<TeamCode, number>>;
 } {
     const {
         aiTeams,
@@ -712,6 +945,8 @@ export function simulateAiSetResolution(params: {
         currentBid = 0,
         currentBidder = null,
         remainingPoolAfterSet = 40,
+        shortlistByPid = {},
+        enableRtm = false,
     } = params;
 
     const workingPlayers: RoomPlayer[] = [...roomPlayers];
@@ -719,6 +954,11 @@ export function simulateAiSetResolution(params: {
     const workingMap: Record<string, Player> = { ...playersMap };
     for (const p of setPlayers) {
         workingMap[String(p.id)] = p;
+    }
+
+    const workingRtm: Partial<Record<TeamCode, number>> = {};
+    for (const rt of workingTeams) {
+        workingRtm[rt.team] = Number(rt.rtm ?? rt.rtm_left ?? 0);
     }
 
     const ordered = [...setPlayers].sort((a, b) => {
@@ -730,6 +970,7 @@ export function simulateAiSetResolution(params: {
     const sales: AiSetSale[] = [];
     const unsoldPids: string[] = [];
     const touchedTeams = new Set<TeamCode>();
+    const touchedRtmTeams = new Set<TeamCode>();
 
     for (let i = 0; i < ordered.length; i++) {
         const pl = ordered[i];
@@ -747,6 +988,9 @@ export function simulateAiSetResolution(params: {
             currentBid: isLiveLot ? currentBid : resolveBasePriceCr(pl),
             currentBidder: isLiveLot ? currentBidder : null,
             remainingPlayersCount: remCount,
+            shortlistBids: shortlistByPid[pidStr] ?? [],
+            enableRtm,
+            rtmByTeam: workingRtm,
         });
 
         if (res.winner && res.finalPrice > 0) {
@@ -756,6 +1000,7 @@ export function simulateAiSetResolution(params: {
                 team: res.winner,
                 price: res.finalPrice,
                 reason: res.reason,
+                usedRtm: Boolean(res.usedRtm),
             });
             touchedTeams.add(res.winner);
 
@@ -768,11 +1013,19 @@ export function simulateAiSetResolution(params: {
                 sold_price: res.finalPrice,
                 status: 'sold',
                 is_retained: false,
+                is_rtm: Boolean(res.usedRtm),
             } as RoomPlayer);
 
             const wt = workingTeams.find((t) => t.team === res.winner);
             if (wt) {
                 wt.purse = Math.max(0, Number((Number(wt.purse) - res.finalPrice).toFixed(2)));
+                if (res.usedRtm) {
+                    const nextRtm = Math.max(0, Number(workingRtm[res.winner] ?? 0) - 1);
+                    workingRtm[res.winner] = nextRtm;
+                    wt.rtm = nextRtm;
+                    wt.rtm_left = nextRtm;
+                    touchedRtmTeams.add(res.winner);
+                }
             }
         } else {
             unsoldPids.push(pidStr);
@@ -785,5 +1038,12 @@ export function simulateAiSetResolution(params: {
         if (wt) updatedPurses[team] = Number(wt.purse);
     });
 
-    return { sales, unsoldPids, updatedPurses };
+    const updatedRtms: Partial<Record<TeamCode, number>> = {};
+    touchedRtmTeams.forEach((team) => {
+        if (typeof workingRtm[team] === 'number') {
+            updatedRtms[team] = workingRtm[team];
+        }
+    });
+
+    return { sales, unsoldPids, updatedPurses, updatedRtms };
 }

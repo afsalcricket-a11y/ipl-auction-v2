@@ -11,7 +11,6 @@ import {
     Gavel,
     History,
     List,
-    Lock,
     Pause,
     Plane,
     Play,
@@ -39,8 +38,6 @@ import {
 import { buildSquadAdvice } from '../lib/squadAdvisor';
 import {
     getActivePlan,
-    getCapHit,
-    getRetentionBlockReason,
     getSquad,
     getTeamCounts,
     getTeamRtm,
@@ -192,195 +189,15 @@ function MidJoinPicker() {
     );
 }
 
-// ==================== LATE RETENTION CARD ====================
+// ==================== LATE RETENTION LOCKED MID-AUCTION ====================
 function LateRetentionCard() {
-    const room = useAuctionStore((s) => s.room);
-    const playersMap = useAuctionStore((s) => s.playersMap);
-    const roomPlayers = useAuctionStore((s) => s.roomPlayers);
-    const roomTeams = useAuctionStore((s) => s.roomTeams);
-    const retention = useAuctionStore((s) => s.retention);
-    const retLock = useAuctionStore((s) => s.retLock);
-    const lateRetOpen = useAuctionStore((s) => s.lateRetOpen);
-    const latePicks = useAuctionStore((s) => s.latePicks);
-    const selectedRetPlan = useAuctionStore((s) => s.selectedRetPlan);
-
-    const getMyTeam = useAuctionStore((s) => s.getMyTeam);
-    const toggleLatePick = useAuctionStore((s) => s.toggleLatePick);
-    const commitLateRetention = useAuctionStore((s) => s.commitLateRetention);
-    const lockRetention = useAuctionStore((s) => s.lockRetention);
-    const setLateRetOpen = useAuctionStore((s) => s.setLateRetOpen);
-
-    const [saving, setSaving] = useState(false);
-
-    const myTeam = getMyTeam();
-    if (
-        !room ||
-        !myTeam ||
-        room.mode !== 'm2' ||
-        room.phase === 'retention' ||
-        room.status === 'lobby' ||
-        room.status === 'ended'
-    ) {
-        return null;
-    }
-
-    const myRt = roomTeams.find((rt) => rt.team === myTeam);
-    if (
-        myRt?.ret_done ||
-        retLock.some((x) => x.team === myTeam) ||
-        getSquad(roomPlayers, myTeam).length > 0
-    ) {
-        return null;
-    }
-
-    const seenNames = new Set<string>();
-    const teamRoster = Object.values(playersMap)
-        .filter((p) => {
-            const belongsToTeam =
-                p.team26 === myTeam || p.cur_team === myTeam || p.prev_team === myTeam;
-            if (!belongsToTeam) return false;
-            const nKey = normalizePlayerName(p.name);
-            if (!nKey || seenNames.has(nKey)) return false;
-            seenNames.add(nKey);
-            return true;
-        })
-        .map((p) => ({
-            player: p,
-            blockReason: getRetentionBlockReason({
-                pid: p.id,
-                myTeam,
-                room,
-                roomPlayers,
-                playersMap,
-                retention,
-            }),
-        }))
-        .sort((a, b) => Number(Boolean(a.blockReason)) - Number(Boolean(b.blockReason)));
-
-    const eligibleCount = teamRoster.filter((x) => !x.blockReason).length;
-    if (!teamRoster.length && !lateRetOpen) return null;
-
-    const plan = getActivePlan(room, selectedRetPlan);
-    const picks = latePicks
-        .filter((pid) => {
-            const entry = teamRoster.find((x) => String(x.player.id) === String(pid));
-            return Boolean(entry && !entry.blockReason);
-        })
-        .slice(0, 6);
-    const cost = picks.reduce<number>((acc, pid, idx) => {
-        const pl = playersMap[String(pid)];
-        return acc + getCapHit(plan, idx, pl);
-    }, 0);
-    const rtmLeft = Math.max(0, 6 - picks.length);
-
-    return (
-        <div className="ipl-panel-accent mb-2 space-y-2.5 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-mono font-black text-white uppercase">
-                    <Lock className="h-3.5 w-3.5 text-[#f5c542]" />
-                    Late Retention Desk — {myTeam}
-                </span>
-                <span className="font-mono tabular-nums text-[11px] font-black text-[#f5c542]">
-                    {picks.length}/6 RET · {rtmLeft} RTM CARDS
-                </span>
-            </div>
-
-            <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
-                {teamRoster.length ? (
-                    teamRoster.map(({ player: p, blockReason }) => {
-                        const idx = picks.findIndex((x) => String(x) === String(p.id));
-                        const selected = idx > -1;
-                        const slotCost = selected ? getCapHit(plan, idx, p) : 0;
-                        const isDisabled = Boolean(blockReason) || saving;
-
-                        return (
-                            <button
-                                key={String(p.id)}
-                                type="button"
-                                disabled={isDisabled}
-                                onClick={() => {
-                                    if (blockReason) return;
-                                    audio.click();
-                                    toggleLatePick(p.id);
-                                }}
-                                title={
-                                    blockReason
-                                        ? `${p.name} is unavailable (${blockReason})`
-                                        : `Retain ${p.name}`
-                                }
-                                className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] font-bold transition ${blockReason
-                                        ? 'cursor-not-allowed border-rose-500/30 bg-[#1a0b14]/70 text-slate-400 line-through opacity-55'
-                                        : selected
-                                            ? 'border-emerald-400 bg-emerald-950/70 text-emerald-200'
-                                            : 'border-[#3898ff]/30 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
-                                    }`}
-                            >
-                                {blockReason
-                                    ? `${p.name} [${blockReason}]`
-                                    : selected
-                                        ? `S${idx + 1} (₹${slotCost}Cr) · ${p.name}`
-                                        : `+ ${p.name}`}
-                            </button>
-                        );
-                    })
-                ) : (
-                    <span className="text-xs text-[var(--text-muted)]">
-                        No franchise players found. Confirm to lock all 6 RTM cards.
-                    </span>
-                )}
-            </div>
-
-            {eligibleCount === 0 && teamRoster.length > 0 && (
-                <div className="font-mono text-[10px] font-bold text-rose-300">
-                    All franchise players have already entered the auction — click Skip to claim 6
-                    RTM cards.
-                </div>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-                <button
-                    type="button"
-                    disabled={saving}
-                    onClick={async () => {
-                        setSaving(true);
-                        try {
-                            audio.click();
-                            await commitLateRetention();
-                        } finally {
-                            setSaving(false);
-                        }
-                    }}
-                    className="paddle-btn flex-1 px-3 py-2 text-xs"
-                >
-                    {saving
-                        ? 'SAVING...'
-                        : `Confirm (${picks.length} · ₹${cost}Cr · ${rtmLeft} RTM)`}
-                </button>
-                <button
-                    type="button"
-                    disabled={saving}
-                    onClick={async () => {
-                        setSaving(true);
-                        try {
-                            audio.click();
-                            setLateRetOpen(false);
-                            await lockRetention();
-                        } finally {
-                            setSaving(false);
-                        }
-                    }}
-                    className="hud-btn-secondary px-3.5 py-2 text-[11px]"
-                >
-                    Skip (6 RTMs)
-                </button>
-            </div>
-        </div>
-    );
+    return null;
 }
 
 // ==================== RTM CHALLENGE SHEET ====================
 function RtmSheet({ room }: { room: Room }) {
     const getMyTeam = useAuctionStore((s) => s.getMyTeam);
+    const isTeamAi = useAuctionStore((s) => s.isTeamAi);
     const rtmRaise = useAuctionStore((s) => s.rtmRaise);
     const rtmRespond = useAuctionStore((s) => s.rtmRespond);
 
@@ -395,6 +212,8 @@ function RtmSheet({ room }: { room: Room }) {
 
     const myTeam = getMyTeam();
     const stage = Number(room.rtm_stage || 1);
+    const rtmTeamIsAi = Boolean(room.rtm_team && isTeamAi(room.rtm_team as TeamCode));
+    const bidderIsAi = Boolean(room.bidder && isTeamAi(room.bidder));
 
     if (stage === 1) {
         return (
@@ -402,7 +221,8 @@ function RtmSheet({ room }: { room: Room }) {
                 <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 font-mono text-xs font-black text-[#f5c542] uppercase">
                         <Zap className="h-4 w-4" />
-                        RTM Stage 1 — {room.rtm_team} Challenge Window
+                        RTM Stage 1 — {room.rtm_team}
+                        {rtmTeamIsAi ? ' (AI)' : ''} Challenge Window
                     </span>
                     <span className="font-mono tabular-nums text-[10px] font-bold text-slate-300">
                         WINNING BID: {formatCr(curBid)}
@@ -411,7 +231,11 @@ function RtmSheet({ room }: { room: Room }) {
                 <p className="text-xs text-[var(--text-muted)]">
                     <b className="text-white">{room.bidder}</b> holds the highest bid at{' '}
                     <b className="text-[#f5c542]">{formatCr(curBid)}</b>.{' '}
-                    <b className="text-[#00b8ff]">{room.rtm_team}</b> can match/raise or decline.
+                    <b className="text-[#00b8ff]">
+                        {room.rtm_team}
+                        {rtmTeamIsAi ? ' (AI)' : ''}
+                    </b>{' '}
+                    can match/raise or decline.
                 </p>
                 {myTeam === room.rtm_team ? (
                     <>
@@ -457,7 +281,8 @@ function RtmSheet({ room }: { room: Room }) {
                     </>
                 ) : (
                     <p className="font-mono text-[11px] font-bold text-[#f5c542]/80 uppercase">
-                        Standby — Awaiting {room.rtm_team} decision...
+                        Standby — Awaiting {room.rtm_team}
+                        {rtmTeamIsAi ? ' (AI)' : ''} decision...
                     </p>
                 )}
             </div>
@@ -468,7 +293,8 @@ function RtmSheet({ room }: { room: Room }) {
         <div className="ipl-panel border-emerald-400 bg-emerald-950/40 p-3 space-y-2">
             <div className="flex items-center gap-1.5 font-mono text-xs font-black text-emerald-300 uppercase">
                 <Zap className="h-4 w-4" />
-                RTM Stage 2 — {room.bidder} Final Verdict
+                RTM Stage 2 — {room.bidder}
+                {bidderIsAi ? ' (AI)' : ''} Final Verdict
             </div>
             <p className="text-xs text-[var(--text-muted)]">
                 <b className="text-[#f5c542]">{room.rtm_team}</b> countered with{' '}
@@ -493,7 +319,8 @@ function RtmSheet({ room }: { room: Room }) {
                 </div>
             ) : (
                 <p className="font-mono text-[11px] font-bold text-emerald-200/80 uppercase">
-                    Standby — Awaiting {room.bidder} decision...
+                    Standby — Awaiting {room.bidder}
+                    {bidderIsAi ? ' (AI)' : ''} decision...
                 </p>
             )}
         </div>
@@ -944,7 +771,7 @@ export function LiveStage() {
         (rp) => !rp.is_retained && rp.status !== 'retained'
     ).length;
     const completedLotsCount = roomPlayers.filter(
-        (rp) => rp.status === 'sold' || rp.status === 'unsold'
+        (rp) => (rp.status === 'sold' && !rp.is_retained) || rp.status === 'unsold'
     ).length;
     const remainingLotsCount = Math.max(0, totalPoolCount - completedLotsCount);
     const totalSetsCount = Math.max(
@@ -1104,8 +931,8 @@ export function LiveStage() {
                                                     toggleUnsoldSelection(pidStr);
                                                 }}
                                                 className={`rounded-sm border px-2.5 py-1 font-mono text-[11px] font-bold transition ${picked
-                                                        ? 'border-[#f5c542] bg-[#f5c542]/20 text-[#ffe07d]'
-                                                        : 'border-[#3898ff]/30 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
+                                                    ? 'border-[#f5c542] bg-[#f5c542]/20 text-[#ffe07d]'
+                                                    : 'border-[#3898ff]/30 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
                                                     }`}
                                             >
                                                 {picked ? '✓ ' : '+ '}
@@ -1300,7 +1127,7 @@ export function LiveStage() {
         ? ((player.team26 || player.cur_team || player.prev_team || null) as TeamCode | null)
         : null;
     const origActive = Boolean(
-        origTeam && members.some((m) => m.team === origTeam && !m.removed)
+        origTeam && (isAiRoom || members.some((m) => m.team === origTeam && !m.removed))
     );
     const origRtm = origTeam ? getTeamRtm(roomTeams, origTeam, retention, activePlan) : 0;
 
@@ -1472,8 +1299,8 @@ export function LiveStage() {
                                 }}
                                 title={
                                     isAiRoom
-                                        ? 'Skip player — AI teams automatically bid and sign at fair market value'
-                                        : 'Close current lot immediately'
+                                        ? 'Skip player — AI teams & shortlisted auto-bidders resolve at fair market value'
+                                        : 'Close current lot immediately (honors shortlisted auto-bidders)'
                                 }
                                 className="hud-btn-secondary inline-flex items-center gap-1 border-[#00b8ff]/50 px-2 py-1.5 text-[10px] text-[#00b8ff]"
                             >
@@ -1496,8 +1323,8 @@ export function LiveStage() {
                             }}
                             title={
                                 isAiRoom
-                                    ? 'Skip set — AI teams automatically draft needed players within their ₹120 Cr budget'
-                                    : 'Skip all remaining players in this set and move to the next set'
+                                    ? 'Skip set — AI teams & shortlisted auto-bidders draft remaining players in this set'
+                                    : 'Skip all remaining players in this set (honors shortlisted auto-bidders)'
                             }
                             className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/55 px-2 py-1.5 text-[10px] text-[#f5c542]"
                         >
@@ -1527,8 +1354,8 @@ export function LiveStage() {
                                     }}
                                     title={`Tap to shortlist or pre-set Auto-Bid cap for ${up.name}`}
                                     className={`inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 transition ${isTarget
-                                            ? 'border-[#f5c542] bg-[#f5c542]/15 font-black text-[#ffe07d]'
-                                            : 'border-white/15 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
+                                        ? 'border-[#f5c542] bg-[#f5c542]/15 font-black text-[#ffe07d]'
+                                        : 'border-white/15 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
                                         }`}
                                 >
                                     {isTarget && <Star className="h-2.5 w-2.5 fill-current text-[#f5c542]" />}
@@ -1663,8 +1490,8 @@ export function LiveStage() {
                                     {watched && (
                                         <div
                                             className={`mb-2 flex items-center gap-2 rounded-sm border px-2.5 py-1 font-mono text-[10px] font-black uppercase ${overLimit
-                                                    ? 'border-rose-400 bg-rose-950/80 text-rose-200'
-                                                    : 'border-[#f5c542] bg-[#2a2208]/80 text-[#ffe07d]'
+                                                ? 'border-rose-400 bg-rose-950/80 text-rose-200'
+                                                : 'border-[#f5c542] bg-[#2a2208]/80 text-[#ffe07d]'
                                                 }`}
                                         >
                                             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
@@ -1726,8 +1553,8 @@ export function LiveStage() {
                                                                 : 'Star as shortlist target'
                                                         }
                                                         className={`rounded-sm border p-1 transition ${watched
-                                                                ? 'border-[#f5c542] bg-[#f5c542]/20 text-[#f5c542]'
-                                                                : 'border-white/15 bg-[#061533] text-slate-400 hover:border-[#f5c542] hover:text-[#f5c542]'
+                                                            ? 'border-[#f5c542] bg-[#f5c542]/20 text-[#f5c542]'
+                                                            : 'border-white/15 bg-[#061533] text-slate-400 hover:border-[#f5c542] hover:text-[#f5c542]'
                                                             }`}
                                                     >
                                                         <Star
@@ -1899,8 +1726,8 @@ export function LiveStage() {
                                                 setProxyExpanded((v) => !v);
                                             }}
                                             className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 font-mono text-[10px] font-black uppercase transition ${proxyArmed
-                                                    ? 'border-[#00b8ff] bg-[#00b8ff]/20 text-[#00b8ff]'
-                                                    : 'border-[#3898ff]/35 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
+                                                ? 'border-[#00b8ff] bg-[#00b8ff]/20 text-[#00b8ff]'
+                                                : 'border-[#3898ff]/35 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
                                                 }`}
                                         >
                                             <Bot className="h-3.5 w-3.5" />
@@ -1986,8 +1813,8 @@ export function LiveStage() {
                                                 }
                                             }}
                                             className={`rounded-sm px-3 py-1 text-[10px] font-black uppercase transition ${proxyArmed
-                                                    ? 'bg-[#00b8ff] text-[#041024]'
-                                                    : 'border border-[#00b8ff]/55 bg-[#0a2352] text-[#00b8ff] hover:bg-[#00b8ff]/20'
+                                                ? 'bg-[#00b8ff] text-[#041024]'
+                                                : 'border border-[#00b8ff]/55 bg-[#0a2352] text-[#00b8ff] hover:bg-[#00b8ff]/20'
                                                 }`}
                                         >
                                             {proxyArmed ? 'DISABLE AUTO' : 'ARM AUTO-BID'}
@@ -2028,8 +1855,8 @@ export function LiveStage() {
                                                         <div
                                                             key={`${b.team}-${b.amount}-${b.ts}-${idx}`}
                                                             className={`rounded-sm px-2.5 py-1 font-mono tabular-nums text-xs ${isLatest
-                                                                    ? 'bg-[#3f3414]/90 font-black text-[#f5c542] ring-1 ring-[#f5c542]/45'
-                                                                    : 'text-slate-200'
+                                                                ? 'bg-[#3f3414]/90 font-black text-[#f5c542] ring-1 ring-[#f5c542]/45'
+                                                                : 'text-slate-200'
                                                                 }`}
                                                         >
                                                             {b.team} bid {b.amount.toFixed(2)} Cr
@@ -2114,8 +1941,8 @@ export function LiveStage() {
                                             <div
                                                 key={`${b.team}-${b.amount}-${b.ts}-${idx}`}
                                                 className={`flex items-center justify-between rounded-sm px-3 py-2 font-mono tabular-nums text-xs ${idx === 0
-                                                        ? 'bg-[#3f3414]/90 font-black text-[#f5c542] ring-1 ring-[#f5c542]/45'
-                                                        : 'bg-[#061533] text-slate-200'
+                                                    ? 'bg-[#3f3414]/90 font-black text-[#f5c542] ring-1 ring-[#f5c542]/45'
+                                                    : 'bg-[#061533] text-slate-200'
                                                     }`}
                                             >
                                                 <span className="flex items-center gap-2">
@@ -2250,8 +2077,8 @@ export function LiveStage() {
                                 }}
                                 title="Opt out of this player (Hotkey: P) to speed up the auction"
                                 className={`hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-3 font-mono text-xs sm:px-4 ${hasPassed
-                                        ? 'border-rose-500/60 bg-rose-950/60 text-rose-300'
-                                        : 'border-rose-400/45 text-rose-200 hover:border-rose-400'
+                                    ? 'border-rose-500/60 bg-rose-950/60 text-rose-300'
+                                    : 'border-rose-400/45 text-rose-200 hover:border-rose-400'
                                     }`}
                             >
                                 <XCircle className="h-4 w-4" />

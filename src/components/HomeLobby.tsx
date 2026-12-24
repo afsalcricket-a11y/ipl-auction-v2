@@ -88,6 +88,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
     const [mode, setMode] = useState<RoomMode>('ai');
     const [poolPreset, setPoolPreset] = useState<PoolPreset>('mega');
     const [retPlan, setRetPlan] = useState<RetentionPlanKey>('18_14_11');
+    const [m2AiEnabled, setM2AiEnabled] = useState(true);
     const [bidSec, setBidSec] = useState(8);
     const [inviteCode, setInviteCode] = useState<string>(() => readJoinCodeFromUrl());
     const [joinCode, setJoinCode] = useState<string>(() => readJoinCodeFromUrl());
@@ -96,6 +97,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
 
     const isLoading = Boolean(busy || store.loading);
     const activeError: string | null = localError || store.error || null;
+    const effectiveAiEnabled = mode === 'ai' || (mode === 'm2' && m2AiEnabled);
 
     const syncFormToStore = (cleanName: string, cleanCode = '') => {
         try {
@@ -111,7 +113,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
             mode,
             poolPreset,
             selectedRetPlan: retPlan,
-            ai_enabled: mode === 'ai',
+            ai_enabled: effectiveAiEnabled,
             late_join: true,
             bidSec,
             bid_sec: bidSec,
@@ -136,6 +138,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                 mode,
                 bidSec,
                 poolPreset,
+                aiEnabled: effectiveAiEnabled,
             });
         } catch (err: any) {
             setLocalError(err?.message || 'Failed to initialize auction room');
@@ -335,14 +338,14 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                 setMode('ai');
                             }}
                             className={`flex w-full items-start gap-3 rounded-sm border p-3 text-left transition ${mode === 'ai'
-                                    ? 'border-cyan-400 bg-cyan-950/35 ring-1 ring-cyan-400/40'
-                                    : 'border-white/10 bg-black/35 hover:border-white/25'
+                                ? 'border-cyan-400 bg-cyan-950/35 ring-1 ring-cyan-400/40'
+                                : 'border-white/10 bg-black/35 hover:border-white/25'
                                 }`}
                         >
                             <div
                                 className={`mt-0.5 rounded-sm p-2 ${mode === 'ai'
-                                        ? 'bg-cyan-500/20 text-cyan-300'
-                                        : 'bg-white/5 text-slate-400'
+                                    ? 'bg-cyan-500/20 text-cyan-300'
+                                    : 'bg-white/5 text-slate-400'
                                     }`}
                             >
                                 <Cpu className="h-4 w-4" />
@@ -372,8 +375,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                     setMode('m2');
                                 }}
                                 className={`flex items-start gap-2.5 rounded-sm border p-3 text-left transition ${mode === 'm2'
-                                        ? 'border-amber-400 bg-amber-950/30 ring-1 ring-amber-400/40'
-                                        : 'border-white/10 bg-black/35 hover:border-white/25'
+                                    ? 'border-amber-400 bg-amber-950/30 ring-1 ring-amber-400/40'
+                                    : 'border-white/10 bg-black/35 hover:border-white/25'
                                     }`}
                             >
                                 <Shield
@@ -398,8 +401,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                     setMode('m1');
                                 }}
                                 className={`flex items-start gap-2.5 rounded-sm border p-3 text-left transition ${mode === 'm1'
-                                        ? 'border-amber-400 bg-amber-950/30 ring-1 ring-amber-400/40'
-                                        : 'border-white/10 bg-black/35 hover:border-white/25'
+                                    ? 'border-amber-400 bg-amber-950/30 ring-1 ring-amber-400/40'
+                                    : 'border-white/10 bg-black/35 hover:border-white/25'
                                     }`}
                             >
                                 <Users
@@ -446,8 +449,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                                 setRetPlan(opt.key);
                                             }}
                                             className={`rounded-sm border px-3 py-2 text-left transition ${retPlan === opt.key
-                                                    ? 'border-amber-400 bg-amber-500/20 text-white'
-                                                    : 'border-white/10 bg-black/40 text-slate-300 hover:border-white/25'
+                                                ? 'border-amber-400 bg-amber-500/20 text-white'
+                                                : 'border-white/10 bg-black/40 text-slate-300 hover:border-white/25'
                                                 }`}
                                         >
                                             <div className="font-mono text-xs font-black">
@@ -459,6 +462,26 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                         </button>
                                     ))}
                                 </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        audio.click();
+                                        setM2AiEnabled((v) => !v);
+                                    }}
+                                    className={`mt-2.5 flex w-full items-center justify-between rounded-sm border px-3 py-2 text-left transition ${m2AiEnabled
+                                        ? 'border-cyan-400 bg-cyan-950/35 text-cyan-200'
+                                        : 'border-white/10 bg-black/40 text-slate-400'
+                                        }`}
+                                >
+                                    <span className="flex items-center gap-2 font-mono text-[11px] font-black uppercase">
+                                        <Bot className="h-3.5 w-3.5" />
+                                        AI Franchises (Auto-Retention + Smart RTM)
+                                    </span>
+                                    <span className="rounded-sm bg-black/50 px-2 py-0.5 font-mono text-[10px] font-black">
+                                        {m2AiEnabled ? 'ON' : 'OFF'}
+                                    </span>
+                                </button>
                             </div>
                         )}
                     </div>
@@ -484,8 +507,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                         setPoolPreset(preset.key);
                                     }}
                                     className={`rounded-sm border p-2.5 text-left transition ${poolPreset === preset.key
-                                            ? 'border-[#f5c542] bg-[#f5c542]/15 text-white ring-1 ring-[#f5c542]/45'
-                                            : 'border-white/10 bg-black/40 text-slate-300 hover:border-white/25'
+                                        ? 'border-[#f5c542] bg-[#f5c542]/15 text-white ring-1 ring-[#f5c542]/45'
+                                        : 'border-white/10 bg-black/40 text-slate-300 hover:border-white/25'
                                         }`}
                                 >
                                     <div className="flex items-center justify-between font-mono text-xs font-black">
@@ -523,8 +546,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                         setBidSec(t.sec);
                                     }}
                                     className={`rounded-sm border py-2 text-center transition ${bidSec === t.sec
-                                            ? 'border-cyan-400 bg-cyan-500/20 text-white'
-                                            : 'border-white/10 bg-black/40 text-slate-400 hover:border-white/25'
+                                        ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                                        : 'border-white/10 bg-black/40 text-slate-400 hover:border-white/25'
                                         }`}
                                 >
                                     <div className="font-mono text-xs font-black">{t.label}</div>
@@ -726,7 +749,7 @@ export function LobbyScreen() {
 
     if (!room) return null;
 
-    if (showRetention && room.mode === 'm2') {
+    if (showRetention && room.mode === 'm2' && room.status === 'lobby') {
         return <RetentionScreen onBackToLobby={() => setShowRetention(false)} />;
     }
 
@@ -765,6 +788,15 @@ export function LobbyScreen() {
         }
     };
 
+    const modeBadgeLabel =
+        room.mode === 'm2' && isAiRoom
+            ? 'RETENTION + RTM + AI'
+            : isAiRoom
+                ? 'HYBRID ONLINE + AI'
+                : room.mode === 'm2'
+                    ? 'RETENTION + RTM'
+                    : 'CLASSIC MULTIPLAYER';
+
     return (
         <div className="mx-auto max-w-5xl space-y-4 px-3 py-4 pb-14">
             {/* ROOM BROADCAST HEADER */}
@@ -777,11 +809,7 @@ export function LobbyScreen() {
                                 LOBBY READY
                             </span>
                             <span className="rounded-sm bg-white/10 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300 uppercase">
-                                {isAiRoom
-                                    ? 'HYBRID ONLINE + AI'
-                                    : room.mode === 'm2'
-                                        ? 'RETENTION + RTM'
-                                        : 'CLASSIC MULTIPLAYER'}
+                                {modeBadgeLabel}
                             </span>
                             <span className="font-mono text-[10px] text-slate-400">
                                 POOL: {roomPlayers.length} PLAYERS · TIMER: {room.bid_sec || 8}S
@@ -855,7 +883,9 @@ export function LobbyScreen() {
                             </span>
                         </div>
                         <span className="font-mono text-[10px] text-cyan-300/80 uppercase">
-                            MID-AUCTION TAKEOVER ENABLED
+                            {room.mode === 'm2'
+                                ? 'AI AUTO-RETENTION + SMART RTM READY'
+                                : 'MID-AUCTION TAKEOVER ENABLED'}
                         </span>
                     </div>
                 )}
@@ -909,12 +939,12 @@ export function LobbyScreen() {
                                 }}
                                 style={{ borderTop: `3px solid ${TEAM_COLORS[team]}` }}
                                 className={`flex flex-col justify-between rounded-sm border p-3 text-left transition ${isMine
-                                        ? 'border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/60'
-                                        : owner
-                                            ? 'cursor-not-allowed border-white/10 bg-black/50 opacity-75'
-                                            : isAiControlled
-                                                ? 'border-cyan-400/30 bg-slate-950/70 hover:border-cyan-400'
-                                                : 'border-white/12 bg-black/35 hover:border-amber-400/60'
+                                    ? 'border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/60'
+                                    : owner
+                                        ? 'cursor-not-allowed border-white/10 bg-black/50 opacity-75'
+                                        : isAiControlled
+                                            ? 'border-cyan-400/30 bg-slate-950/70 hover:border-cyan-400'
+                                            : 'border-white/12 bg-black/35 hover:border-amber-400/60'
                                     }`}
                             >
                                 <div className="flex w-full items-center justify-between gap-1">
@@ -982,7 +1012,7 @@ export function LobbyScreen() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                    {room.mode === 'm2' && myMember?.team && (
+                    {room.mode === 'm2' && room.status === 'lobby' && myMember?.team && (
                         <button
                             type="button"
                             onClick={() => {
@@ -1065,6 +1095,8 @@ export function RetentionScreen({
 
     const myTeam = getMyTeam();
     const isHost = !room.admin || room.admin === uid;
+    const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
+    const retentionLocked = room.status !== 'lobby' && room.phase !== 'retention';
     const myRoomTeam = roomTeams.find((rt) => rt.team === myTeam);
     const plan = getActivePlan(room, selectedRetPlan);
     const activeSlabs =
@@ -1147,7 +1179,10 @@ export function RetentionScreen({
                         </h2>
                         <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                             Retain any 0 to 6 players from your roster in order—remaining slots
-                            convert directly into live RTM cards. Start the auction anytime.
+                            convert directly into live RTM cards.
+                            {isAiRoom
+                                ? ' Unclaimed AI franchises will automatically retain balanced cores when the auction starts.'
+                                : ' Start the auction anytime.'}
                         </p>
                     </div>
 
@@ -1155,26 +1190,28 @@ export function RetentionScreen({
                         <div className="flex rounded-sm border border-white/15 bg-black/55 p-0.5 font-mono text-[10px] font-black">
                             <button
                                 type="button"
+                                disabled={retentionLocked}
                                 onClick={() => {
                                     audio.click();
                                     setSelectedRetPlan('18_14_11');
                                 }}
-                                className={`rounded-sm px-2.5 py-1.5 transition ${plan.key === '18_14_11'
-                                        ? 'bg-amber-400 text-slate-950'
-                                        : 'text-slate-300 hover:text-white'
+                                className={`rounded-sm px-2.5 py-1.5 transition disabled:opacity-40 ${plan.key === '18_14_11'
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : 'text-slate-300 hover:text-white'
                                     }`}
                             >
                                 18·14·11
                             </button>
                             <button
                                 type="button"
+                                disabled={retentionLocked}
                                 onClick={() => {
                                     audio.click();
                                     setSelectedRetPlan('18_14_8');
                                 }}
-                                className={`rounded-sm px-2.5 py-1.5 transition ${plan.key === '18_14_8'
-                                        ? 'bg-amber-400 text-slate-950'
-                                        : 'text-slate-300 hover:text-white'
+                                className={`rounded-sm px-2.5 py-1.5 transition disabled:opacity-40 ${plan.key === '18_14_8'
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : 'text-slate-300 hover:text-white'
                                     }`}
                             >
                                 18·14·8
@@ -1266,17 +1303,17 @@ export function RetentionScreen({
                             <div
                                 key={idx}
                                 className={`relative rounded-sm border p-2.5 transition ${filled
-                                        ? 'border-emerald-400/70 bg-emerald-950/35'
-                                        : isNextSlot
-                                            ? 'border-amber-400/80 bg-amber-950/25'
-                                            : 'border-white/10 bg-black/40'
+                                    ? 'border-emerald-400/70 bg-emerald-950/35'
+                                    : isNextSlot
+                                        ? 'border-amber-400/80 bg-amber-950/25'
+                                        : 'border-white/10 bg-black/40'
                                     }`}
                             >
                                 <div className="flex items-center justify-between font-mono text-[10px] font-black">
                                     <span className={filled ? 'text-emerald-300' : 'text-amber-300'}>
                                         S{idx + 1} · ₹{filled ? filled.cost : slabPrice}CR
                                     </span>
-                                    {filled && myTeam ? (
+                                    {filled && myTeam && !retentionLocked ? (
                                         <button
                                             type="button"
                                             disabled={busyPid !== null}
@@ -1332,8 +1369,8 @@ export function RetentionScreen({
                                 type="button"
                                 onClick={() => setRoleFilter(rf)}
                                 className={`rounded-sm border px-2.5 py-1.5 transition ${roleFilter === rf
-                                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
-                                        : 'border-white/10 bg-black/40 text-slate-400 hover:text-white'
+                                    ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                                    : 'border-white/10 bg-black/40 text-slate-400 hover:text-white'
                                     }`}
                             >
                                 {rf}
@@ -1354,11 +1391,13 @@ export function RetentionScreen({
                         const rpRow = roomPlayers.find(
                             (rp) => String(rp.pid) === pidStr || String(rp.player_id) === pidStr
                         );
-                        const isSold = rpRow?.status === 'sold';
+                        const isSold = rpRow?.status === 'sold' && !rpRow?.is_retained;
                         const isLiveNow =
                             rpRow?.status === 'live' || String(room.cur ?? '') === pidStr;
                         const ownedByOther = Boolean(rpRow?.team && rpRow.team !== myTeam);
-                        const cannotRetain = !isRetained && (isSold || isLiveNow || ownedByOther);
+                        const cannotRetain =
+                            retentionLocked ||
+                            (!isRetained && (isSold || isLiveNow || ownedByOther));
                         const isOs =
                             Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india';
 
@@ -1366,8 +1405,8 @@ export function RetentionScreen({
                             <div
                                 key={pidStr}
                                 className={`flex items-center justify-between gap-2 rounded-sm border px-3.5 py-2.5 text-xs transition ${isRetained
-                                        ? 'border-emerald-400/60 bg-emerald-950/35'
-                                        : 'border-white/10 bg-black/40 hover:border-white/20'
+                                    ? 'border-emerald-400/60 bg-emerald-950/35'
+                                    : 'border-white/10 bg-black/40 hover:border-white/20'
                                     }`}
                             >
                                 <div className="min-w-0">
@@ -1377,8 +1416,8 @@ export function RetentionScreen({
                                         </span>
                                         <span
                                             className={`rounded-sm px-1.5 py-0.5 font-mono text-[9px] font-black ${isOs
-                                                    ? 'bg-sky-500/20 text-sky-300'
-                                                    : 'bg-white/10 text-slate-300'
+                                                ? 'bg-sky-500/20 text-sky-300'
+                                                : 'bg-white/10 text-slate-300'
                                                 }`}
                                         >
                                             {isOs ? 'OVERSEAS' : 'IND'}
@@ -1413,23 +1452,25 @@ export function RetentionScreen({
                                             }
                                         }}
                                         className={`shrink-0 rounded-sm px-3.5 py-1.5 font-mono text-[11px] font-black uppercase transition disabled:opacity-40 ${isRetained
-                                                ? 'bg-emerald-500 text-slate-950'
-                                                : cannotRetain
-                                                    ? 'border border-white/10 bg-black/50 text-slate-400'
-                                                    : 'border border-cyan-400/60 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/25'
+                                            ? 'bg-emerald-500 text-slate-950'
+                                            : cannotRetain
+                                                ? 'border border-white/10 bg-black/50 text-slate-400'
+                                                : 'border border-cyan-400/60 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/25'
                                             }`}
                                     >
                                         {busyPid === pidStr
                                             ? 'SYNC...'
                                             : isRetained
                                                 ? 'RETAINED'
-                                                : isSold
-                                                    ? `SOLD (${rpRow?.team})`
-                                                    : ownedByOther
-                                                        ? `HELD (${rpRow?.team})`
-                                                        : isLiveNow
-                                                            ? 'ON BLOCK'
-                                                            : 'RETAIN'}
+                                                : retentionLocked
+                                                    ? 'LOCKED'
+                                                    : isSold
+                                                        ? `SOLD (${rpRow?.team})`
+                                                        : ownedByOther
+                                                            ? `HELD (${rpRow?.team})`
+                                                            : isLiveNow
+                                                                ? 'ON BLOCK'
+                                                                : 'RETAIN'}
                                     </button>
                                 )}
                             </div>
@@ -1438,7 +1479,7 @@ export function RetentionScreen({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-                    {myTeam && !myRoomTeam?.ret_done ? (
+                    {myTeam && !myRoomTeam?.ret_done && !retentionLocked ? (
                         <button
                             type="button"
                             onClick={() => void store.lockRetention?.()}
@@ -1487,7 +1528,9 @@ export function HomeLobby({ onOpenOfflineAi }: HomeScreenProps = {}) {
     const myTeam = useAuctionStore((s) => s.getMyTeam());
 
     if (!room) return <HomeScreen onOpenOfflineAi={onOpenOfflineAi} />;
-    if (room.phase === 'retention' && myTeam) return <RetentionScreen />;
+    if (room.phase === 'retention' && room.status === 'lobby' && myTeam) {
+        return <RetentionScreen />;
+    }
     return <LobbyScreen />;
 }
 
