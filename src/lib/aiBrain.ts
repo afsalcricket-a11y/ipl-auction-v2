@@ -321,6 +321,38 @@ function getTierEconomics(
     };
 }
 
+/**
+ * Estimates what a player would realistically fetch in an open IPL Mega Auction
+ * so AI owners decide whether locking a retention slab beats buying back / RTM.
+ */
+function estimateMegaAuctionMarketPrice(team: TeamCode, p: Player): number {
+    const rating = Number(p.rating ?? 78);
+    const setOrd = resolveSetNumber(p);
+    const base = resolveBasePriceCr(p);
+    const isOs = Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india';
+    const bucket = getRoleBucket(p);
+    const dna = FRANCHISE_DNA[team];
+
+    let est: number;
+    if (rating >= 95) est = 22.0;
+    else if (rating >= 92) est = 18.0 + (rating - 92) * 1.2;
+    else if (rating >= 89) est = 14.5 + (rating - 89) * 1.1;
+    else if (rating >= 86) est = 11.2 + (rating - 86) * 1.05;
+    else if (rating >= 83) est = 8.0 + (rating - 83) * 1.0;
+    else if (rating >= 80) est = 5.2 + (rating - 80) * 0.9;
+    else est = Math.max(base * 2, 2.5 + Math.max(0, rating - 75) * 0.5);
+
+    if (setOrd === 1 && est < 15.0) est = 15.0;
+    if (!isOs && rating >= 84) est *= 1.12; // Indian core scarcity premium
+    if (isCaptainCandidate(p)) est *= 1.1;  // Franchise leader premium
+    if (bucket === 'ar') est *= 1.06 * (dna.arBias / 1.1);
+    if (bucket === 'wk' && rating >= 84) est *= 1.08;
+    if (bucket === 'pace' && !isOs && rating >= 85) est *= 1.1;
+    if (bucket === 'spin') est *= dna.spinBias / 1.08;
+
+    return Number((est * (0.94 + (stableAffinity(team, p.id) - 0.9) * 0.55)).toFixed(2));
+}
+
 export function evaluateFranchiseBid(params: {
     team: TeamCode;
     player: Player;
@@ -435,7 +467,7 @@ export function evaluateFranchiseBid(params: {
     const setOrd = resolveSetNumber(player);
     const econ = getTierEconomics(rating, base, setOrd);
 
-    const prevTeam = (player.prev_team || player.team26 || player.cur_team || '').toUpperCase();
+    const prevTeam = (player.prev_team || player.team26 || player.cur_team || '').trim().toUpperCase();
     const loyaltyBoost = prevTeam === team ? 1.08 : 1.0;
     const affinity = stableAffinity(team, player.id);
 
@@ -492,84 +524,145 @@ export function evaluateFranchiseBid(params: {
     };
 }
 
-// ==================== AI AUTO-RETENTION (MEGA RETENTION + AI) ====================
+// ==================== REAL-OWNER AI AUTO-RETENTION ====================
 export function chooseAiRetentions(params: {
     team: TeamCode;
     catalog: Player[];
     plan: RetentionPlan;
     takenPids: Set<string>;
     takenNames: Set<string>;
+    preferredPoolIds?: Set<string>;
 }): {
     entries: AiRetentionPick[];
     totalCost: number;
     remainingPurse: number;
     rtmLeft: number;
+    strategy: string;
 } {
-    const { team, catalog, plan, takenPids, takenNames } = params;
+    const { team, catalog, plan, takenPids, takenNames, preferredPoolIds } = params;
     const slabs =
         plan.key === '18_14_8' ? [18, 14, 8, 18, 14, 8] : [18, 14, 11, 18, 14, 8];
 
-    const candidates = catalog
-        .filter((p) => {
+    const filterEligible = (restrictToPool: boolean) =>
+        catalog.filter((p) => {
             const pidStr = String(p.id);
             const nKey = normName(p.name);
             if (!pidStr || takenPids.has(pidStr) || (nKey && takenNames.has(nKey))) {
                 return false;
             }
-            const prev = (p.prev_team || p.team26 || p.cur_team || '').toUpperCase();
+            if (restrictToPool && preferredPoolIds && !preferredPoolIds.has(pidStr)) {
+                return false;
+            }
+            const prev = (p.prev_team || p.team26 || p.cur_team || '').trim().toUpperCase();
             return prev === team;
-        })
-        .sort((a, b) => {
-            const score = (p: Player) => {
-                const isOs =
-                    Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india';
-                const bucket = getRoleBucket(p);
-                let s = Number(p.rating ?? 78);
-                if (!isOs) s += 3.5;
-                if (isCaptainCandidate(p)) s += 2.5;
-                if (bucket === 'ar' || bucket === 'wk') s += 2.0;
-                return s;
-            };
-            return score(b) - score(a);
         });
+
+    let candidates = filterEligible(Boolean(preferredPoolIds && preferredPoolIds.size > 0));
+    if (candidates.length < 3) {
+        candidates = filterEligible(false);
+    }
+
+    // Score each candidate by true Mega Auction market value + leadership + Indian core value
+    const scored = candidates
+        .map((p) => ({
+            player: p,
+            marketVal: estimateMegaAuctionMarketPrice(team, p),
+            rating: Number(p.rating ?? 78),
+            isOs: Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india',
+            bucket: getRoleBucket(p),
+            isCap: isCaptainCandidate(p),
+        }))
+        .sort((a, b) => b.marketVal - a.marketVal || b.rating - a.rating);
 
     const entries: AiRetentionPick[] = [];
     let purse = 120;
     let osCount = 0;
+    let captainCount = 0;
     const roleCount: Record<string, number> = { wk: 0, bat: 0, ar: 0, pace: 0, spin: 0 };
 
-    for (const p of candidates) {
-        if (entries.length >= 5) break; // Keep at least 1 RTM card for live auction
-        const isOs = Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india';
-        if (isOs && osCount >= 2) continue;
+    // Real-owner slot-by-slot evaluation:
+    // Slot 1-3: Lock franchise pillars + balanced Indian/match-winner core
+    // Slot 4 (18 Cr): Only pay the heavy 4th slab for a genuine superstar, else save 18Cr + keep 3 RTMs
+    // Slot 5-6: Only lock elite depth if purse stays healthy for a full 20-player squad
+    const pickedIds = new Set<string>();
 
-        const bucket = getRoleBucket(p);
-        if ((roleCount[bucket] ?? 0) >= 2) continue;
+    for (let slot = 0; slot < slabs.length; slot++) {
+        const cost = slabs[slot];
+        const minPurseAfter = slot >= 4 ? 40 : slot === 3 ? 52 : 65;
+        if (purse - cost < minPurseAfter) break;
 
-        const cost = slabs[entries.length] ?? 8;
-        const econ = getTierEconomics(
-            Number(p.rating ?? 78),
-            resolveBasePriceCr(p),
-            resolveSetNumber(p)
-        );
-        const perceivedValue = econ.fairValue * stableAffinity(team, p.id);
+        // Minimum market value required to justify paying this slab instead of buying back / using RTM
+        const minMarketReq =
+            slot === 0
+                ? 12.0
+                : slot === 1
+                    ? 10.5
+                    : slot === 2
+                        ? cost * 0.85
+                        : slot === 3
+                            ? 15.2
+                            : slot === 4
+                                ? 12.2
+                                : 8.5;
 
-        // Only retain if player justifies the slab cost; otherwise save purse + RTM
-        if (perceivedValue < cost * 0.75) continue;
-        if (purse - cost < 45) continue;
+        let bestCand: (typeof scored)[number] | null = null;
+        let bestEffectiveVal = -1;
 
-        entries.push({ pid: String(p.id), player: p, cost });
+        for (const c of scored) {
+            const pidStr = String(c.player.id);
+            if (pickedIds.has(pidStr)) continue;
+            if (c.isOs && osCount >= 2) continue;
+
+            // Keep core balanced: avoid retaining 3 of the same specialty unless extraordinary
+            const curRoleCnt = roleCount[c.bucket] ?? 0;
+            if (curRoleCnt >= 2 && c.rating < 92) continue;
+            if (c.bucket === 'wk' && curRoleCnt >= 1 && c.rating < 90) continue;
+
+            let effVal = c.marketVal;
+            // Bonus for locking a franchise captain if none retained yet
+            if (c.isCap && captainCount === 0) effVal += 1.4;
+            // Bonus for role diversity (e.g., adding a bowler/AR after retaining batters)
+            if (curRoleCnt === 0 && slot >= 1) effVal += 0.9;
+            // Slight penalty for taking 2nd overseas too early in slots 1-2
+            if (c.isOs && osCount >= 1 && slot < 2) effVal -= 1.0;
+
+            if (effVal >= minMarketReq && effVal > bestEffectiveVal) {
+                bestEffectiveVal = effVal;
+                bestCand = c;
+            }
+        }
+
+        if (!bestCand) {
+            // Stop here like a real owner: keep remaining purse & convert remaining slots to RTM cards
+            break;
+        }
+
+        const pidStr = String(bestCand.player.id);
+        pickedIds.add(pidStr);
+        entries.push({ pid: pidStr, player: bestCand.player, cost });
         purse = Number((purse - cost).toFixed(2));
-        if (isOs) osCount++;
-        roleCount[bucket] = (roleCount[bucket] ?? 0) + 1;
+        if (bestCand.isOs) osCount++;
+        if (bestCand.isCap) captainCount++;
+        roleCount[bestCand.bucket] = (roleCount[bestCand.bucket] ?? 0) + 1;
     }
 
     const totalCost = Number((120 - purse).toFixed(2));
+    const rtmLeft = Math.max(0, 6 - entries.length);
+    const strategy =
+        entries.length >= 4
+            ? 'Core Lock'
+            : entries.length === 3
+                ? 'Balanced Core'
+                : entries.length >= 1
+                    ? 'Purse-Heavy Rebuild'
+                    : 'Full Reset (6 RTM)';
+
     return {
         entries,
         totalCost,
         remainingPurse: purse,
-        rtmLeft: Math.max(0, 6 - entries.length),
+        rtmLeft,
+        strategy,
     };
 }
 
@@ -590,6 +683,10 @@ export function evaluateAiRtmStage1(params: {
         return { useRtm: false, raiseTo: currentBid };
     }
 
+    const audit = auditSquad(rosterPlayers);
+    const rating = Number(player.rating ?? 78);
+    const bucket = getRoleBucket(player);
+
     const ev = evaluateFranchiseBid({
         team,
         player,
@@ -600,16 +697,36 @@ export function evaluateAiRtmStage1(params: {
         remainingPlayersCount,
     });
 
-    // 12% loyalty allowance for retaining an ex-franchise core player
-    const rtmCap = Number((ev.maxValuation * 1.12).toFixed(2));
+    // Save the final RTM card for genuine starters, urgent missing roles, or clear bargains
+    const urgentNeed =
+        (bucket === 'wk' && audit.wk === 0) ||
+        (bucket === 'ar' && audit.ar === 0) ||
+        (isCaptainCandidate(player) && audit.captains === 0);
+
+    if (rtmLeft === 1 && rating < 83 && !urgentNeed && currentBid > ev.maxValuation * 0.85) {
+        return { useRtm: false, raiseTo: currentBid };
+    }
+
+    // Rebuilding teams with 3+ RTM cards use them more proactively on ex-core stars
+    const loyaltyMult = rtmLeft >= 3 ? 1.16 : 1.1;
+    const rtmCap = Number((ev.maxValuation * loyaltyMult).toFixed(2));
     if (ev.maxValuation <= 0 || currentBid > rtmCap) {
         return { useRtm: false, raiseTo: currentBid };
     }
 
-    // Smart counter-offer: push 1 increment if comfortably inside valuation
-    const step = nextBidIncrement(currentBid);
-    const hiked = Number((currentBid + step).toFixed(2));
-    const raiseTo = hiked <= rtmCap && purse >= hiked ? hiked : Number(currentBid.toFixed(2));
+    // Tactical counter-offer: push 1-2 increments if comfortably inside valuation
+    const step1 = nextBidIncrement(currentBid);
+    const hiked1 = Number((currentBid + step1).toFixed(2));
+    const step2 = nextBidIncrement(hiked1);
+    const hiked2 = Number((hiked1 + step2).toFixed(2));
+
+    let raiseTo = Number(currentBid.toFixed(2));
+    if (rating >= 88 && hiked2 <= rtmCap && purse >= hiked2) {
+        raiseTo = hiked2;
+    } else if (hiked1 <= rtmCap && purse >= hiked1) {
+        raiseTo = hiked1;
+    }
+
     return { useRtm: true, raiseTo };
 }
 
@@ -762,7 +879,6 @@ export function simulateAiInstantResolution(params: {
 
     const valByTeam = new Map<TeamCode, { team: TeamCode; maxVal: number; reason: string }>();
 
-    // 1. Add Human Shortlist Auto-Bidders (respecting purse, 25-squad & 8-overseas caps)
     for (const sl of shortlistBids) {
         const rt = roomTeams.find((x) => x.team === sl.team);
         const purse = Number(rt?.purse ?? 120);
@@ -785,7 +901,6 @@ export function simulateAiInstantResolution(params: {
         }
     }
 
-    // 2. Add AI Franchise Valuations
     for (const team of aiTeams) {
         const rt = roomTeams.find((x) => x.team === team);
         const purse = Number(rt?.purse ?? 120);
@@ -832,7 +947,9 @@ export function simulateAiInstantResolution(params: {
         reason: string
     ): { winner: TeamCode; finalPrice: number; reason: string; usedRtm?: boolean } => {
         if (!enableRtm) return { winner, finalPrice: price, reason, usedRtm: false };
-        const prevTeam = (player.prev_team || player.team26 || player.cur_team || '').toUpperCase() as TeamCode;
+        const prevTeam = (player.prev_team || player.team26 || player.cur_team || '')
+            .trim()
+            .toUpperCase() as TeamCode;
         if (!prevTeam || prevTeam === winner || !aiTeams.includes(prevTeam)) {
             return { winner, finalPrice: price, reason, usedRtm: false };
         }

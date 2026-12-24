@@ -214,6 +214,7 @@ function RtmSheet({ room }: { room: Room }) {
     const stage = Number(room.rtm_stage || 1);
     const rtmTeamIsAi = Boolean(room.rtm_team && isTeamAi(room.rtm_team as TeamCode));
     const bidderIsAi = Boolean(room.bidder && isTeamAi(room.bidder));
+    const isPaused = room.status === 'paused';
 
     if (stage === 1) {
         return (
@@ -244,11 +245,12 @@ function RtmSheet({ room }: { room: Room }) {
                                 <button
                                     key={delta}
                                     type="button"
+                                    disabled={isPaused}
                                     onClick={() => {
                                         audio.click();
                                         setRaiseVal((curBid + delta).toFixed(2));
                                     }}
-                                    className="hud-btn-secondary px-2.5 py-1.5 font-mono text-[11px]"
+                                    className="hud-btn-secondary px-2.5 py-1.5 font-mono text-[11px] disabled:opacity-40"
                                 >
                                     {delta === 0 ? `MATCH ${formatCr(curBid)}` : `+${delta} CR`}
                                 </button>
@@ -257,23 +259,26 @@ function RtmSheet({ room }: { room: Room }) {
                                 type="number"
                                 step={0.25}
                                 min={curBid}
+                                disabled={isPaused}
                                 value={raiseVal}
                                 onChange={(e) => setRaiseVal(e.target.value)}
-                                className="w-24 rounded-sm border border-[#f5c542]/60 bg-[#040d21] px-2.5 py-1.5 font-mono tabular-nums text-xs font-black text-[#f5c542] outline-none"
+                                className="w-24 rounded-sm border border-[#f5c542]/60 bg-[#040d21] px-2.5 py-1.5 font-mono tabular-nums text-xs font-black text-[#f5c542] outline-none disabled:opacity-40"
                             />
                         </div>
                         <div className="flex gap-2">
                             <button
                                 type="button"
+                                disabled={isPaused}
                                 onClick={() => void rtmRaise(Number(raiseVal))}
-                                className="paddle-btn flex-1 py-2.5 text-xs"
+                                className="paddle-btn flex-1 py-2.5 text-xs disabled:opacity-40"
                             >
                                 Exercise RTM at {formatCr(Number(raiseVal) || curBid)}
                             </button>
                             <button
                                 type="button"
+                                disabled={isPaused}
                                 onClick={() => void rtmRespond(false)}
-                                className="hud-btn-secondary px-4 py-2.5 text-xs"
+                                className="hud-btn-secondary px-4 py-2.5 text-xs disabled:opacity-40"
                             >
                                 Decline
                             </button>
@@ -304,15 +309,17 @@ function RtmSheet({ room }: { room: Room }) {
                 <div className="flex gap-2">
                     <button
                         type="button"
+                        disabled={isPaused}
                         onClick={() => void rtmRespond(true)}
-                        className="flex-1 rounded-sm bg-emerald-500 py-2.5 font-mono text-xs font-black text-slate-950 uppercase"
+                        className="flex-1 rounded-sm bg-emerald-500 py-2.5 font-mono text-xs font-black text-slate-950 uppercase disabled:opacity-40"
                     >
                         Accept &amp; Sign ({formatCr(curBid)})
                     </button>
                     <button
                         type="button"
+                        disabled={isPaused}
                         onClick={() => void rtmRespond(false)}
-                        className="hud-btn-secondary px-4 py-2.5 text-xs"
+                        className="hud-btn-secondary px-4 py-2.5 text-xs disabled:opacity-40"
                     >
                         Yield to {room.rtm_team}
                     </button>
@@ -363,6 +370,7 @@ export function LiveStage() {
     const setActiveTab = useAuctionStore((s) => s.setActiveTab);
     const toggleSound = useAuctionStore((s) => s.toggleSound);
 
+    const [togglingPause, setTogglingPause] = useState(false);
     const [skippingLot, setSkippingLot] = useState(false);
     const [skippingSet, setSkippingSet] = useState(false);
     const [proxyInput, setProxyInput] = useState('');
@@ -466,10 +474,10 @@ export function LiveStage() {
 
             if (!r.cur) {
                 const target = r.next_at || r.res_until;
-                const left = Math.max(
-                    0,
-                    target ? Date.parse(String(target)) - st.serverNow() : 0
-                );
+                const left =
+                    r.status === 'paused'
+                        ? 1200
+                        : Math.max(0, target ? Date.parse(String(target)) - st.serverNow() : 0);
                 if (resBarRef.current) {
                     resBarRef.current.style.width = `${Math.max(
                         0,
@@ -482,7 +490,11 @@ export function LiveStage() {
                 lastKeyRef.current = '';
                 lastTickSecRef.current = null;
                 document.title =
-                    r.status === 'ended' ? 'AUCTION ENDED | IPL Auction' : 'IPL Auction 2027';
+                    r.status === 'ended'
+                        ? 'AUCTION ENDED | IPL Auction'
+                        : r.status === 'paused'
+                            ? '[PAUSED] IPL Auction 2027'
+                            : 'IPL Auction 2027';
                 return;
             }
 
@@ -490,7 +502,7 @@ export function LiveStage() {
             const key = `${r.cur}|${r.bidder || ''}|${r.rtm_stage || 0}|${r.ends_at || ''}`;
             const maxMs = ((r.rtm_on ? 7 : r.bid_sec) || 8) * 1000;
             let rawLeft = paused
-                ? Number(r.left_ms || 0)
+                ? Number(r.left_ms || st.pausedLeftMs || lastShownMsRef.current || maxMs)
                 : r.ends_at
                     ? Date.parse(String(r.ends_at)) - st.serverNow()
                     : maxMs;
@@ -657,13 +669,13 @@ export function LiveStage() {
 
             if (e.code === 'Space' && !modalBlocking) {
                 e.preventDefault();
-                if (!alreadyPassed) {
+                if (!alreadyPassed && st.room?.status === 'live') {
                     haptics.bid();
                     void placeBid();
                 }
             } else if (e.key.toLowerCase() === 'p' && !modalBlocking) {
                 e.preventDefault();
-                if (!alreadyPassed) {
+                if (!alreadyPassed && st.room?.status === 'live') {
                     haptics.tap();
                     void passLot();
                 }
@@ -765,6 +777,7 @@ export function LiveStage() {
 
     if (!room) return null;
 
+    const isPaused = room.status === 'paused';
     const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
     const activePlan = getActivePlan(room, selectedRetPlan);
     const totalPoolCount = roomPlayers.filter(
@@ -1095,7 +1108,7 @@ export function LiveStage() {
     const jumpFiveDisabled = btnDisabled || myPurse < jumpFiveBid;
 
     const btnLabel =
-        room.status === 'paused'
+        isPaused
             ? 'PAUSED'
             : !myTeam
                 ? 'PICK A FRANCHISE'
@@ -1145,9 +1158,17 @@ export function LiveStage() {
                     <span className="ipl-skew-both bg-[#00b8ff] px-2 py-0.5 font-mono text-[9px] font-black tracking-wider text-[#041024] sm:px-2.5 sm:text-[10px]">
                         AUCTION
                     </span>
-                    <span className="inline-flex items-center gap-1 rounded-sm border border-rose-500/40 bg-rose-600/20 px-1.5 py-0.5 font-mono text-[9px] font-black text-rose-300 sm:px-2 sm:text-[10px]">
-                        <span className="live-dot h-1.5 w-1.5 rounded-full bg-rose-500" />
-                        {room.status === 'paused' ? 'PAUSED' : 'LIVE'}
+                    <span
+                        className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[9px] font-black sm:px-2 sm:text-[10px] ${isPaused
+                                ? 'border-[#f5c542]/60 bg-[#f5c542]/20 text-[#f5c542]'
+                                : 'border-rose-500/40 bg-rose-600/20 text-rose-300'
+                            }`}
+                    >
+                        <span
+                            className={`h-1.5 w-1.5 rounded-full ${isPaused ? 'bg-[#f5c542]' : 'live-dot bg-rose-500'
+                                }`}
+                        />
+                        {isPaused ? 'PAUSED' : 'LIVE'}
                     </span>
                     <button
                         type="button"
@@ -1202,7 +1223,7 @@ export function LiveStage() {
                     </span>
                 </div>
                 <span className="shrink-0 font-mono text-[10px] font-black tracking-widest text-[#f5c542] uppercase sm:text-[11px]">
-                    {player ? 'ON BLOCK' : room.res_kind === 'sold' ? 'SOLD' : 'NEXT'}
+                    {isPaused ? 'PAUSED' : player ? 'ON BLOCK' : room.res_kind === 'sold' ? 'SOLD' : 'NEXT'}
                 </span>
             </div>
 
@@ -1270,24 +1291,37 @@ export function LiveStage() {
                     <div className="flex shrink-0 items-center gap-1.5">
                         <button
                             type="button"
-                            onClick={() => {
-                                audio.click();
-                                void (room.status === 'paused' ? resumeAuction() : pauseAuction());
+                            disabled={togglingPause}
+                            onClick={async () => {
+                                setTogglingPause(true);
+                                try {
+                                    audio.click();
+                                    if (isPaused) {
+                                        await resumeAuction();
+                                    } else {
+                                        await pauseAuction();
+                                    }
+                                } finally {
+                                    setTogglingPause(false);
+                                }
                             }}
-                            className="hud-btn-secondary inline-flex items-center gap-1 px-2 py-1.5 text-[10px]"
+                            className={`hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] disabled:opacity-50 ${isPaused
+                                    ? 'border-emerald-400/60 bg-emerald-950/50 text-emerald-300'
+                                    : 'border-[#f5c542]/50 text-[#f5c542]'
+                                }`}
                         >
-                            {room.status === 'paused' ? (
+                            {isPaused ? (
                                 <Play className="h-3 w-3 text-emerald-400" />
                             ) : (
                                 <Pause className="h-3 w-3 text-[#f5c542]" />
                             )}
-                            {room.status === 'paused' ? 'RESUME' : 'PAUSE'}
+                            {togglingPause ? '...' : isPaused ? 'RESUME' : 'PAUSE'}
                         </button>
 
                         {Boolean(player) && (
                             <button
                                 type="button"
-                                disabled={skippingLot || skippingSet || Boolean(room.rtm_on)}
+                                disabled={skippingLot || skippingSet || isPaused || Boolean(room.rtm_on)}
                                 onClick={async () => {
                                     setSkippingLot(true);
                                     try {
@@ -1302,7 +1336,7 @@ export function LiveStage() {
                                         ? 'Skip player — AI teams & shortlisted auto-bidders resolve at fair market value'
                                         : 'Close current lot immediately (honors shortlisted auto-bidders)'
                                 }
-                                className="hud-btn-secondary inline-flex items-center gap-1 border-[#00b8ff]/50 px-2 py-1.5 text-[10px] text-[#00b8ff]"
+                                className="hud-btn-secondary inline-flex items-center gap-1 border-[#00b8ff]/50 px-2 py-1.5 text-[10px] text-[#00b8ff] disabled:opacity-40"
                             >
                                 <SkipForward className="h-3 w-3" />
                                 {skippingLot ? '...' : isAiRoom ? 'AI SKIP' : 'SKIP'}
@@ -1311,7 +1345,7 @@ export function LiveStage() {
 
                         <button
                             type="button"
-                            disabled={skippingSet || skippingLot}
+                            disabled={skippingSet || skippingLot || isPaused}
                             onClick={async () => {
                                 setSkippingSet(true);
                                 try {
@@ -1326,7 +1360,7 @@ export function LiveStage() {
                                     ? 'Skip set — AI teams & shortlisted auto-bidders draft remaining players in this set'
                                     : 'Skip all remaining players in this set (honors shortlisted auto-bidders)'
                             }
-                            className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/55 px-2 py-1.5 text-[10px] text-[#f5c542]"
+                            className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/55 px-2 py-1.5 text-[10px] text-[#f5c542] disabled:opacity-40"
                         >
                             <FastForward className="h-3 w-3" />
                             {skippingSet ? '...' : isAiRoom ? 'AI SET' : 'SKIP SET'}
@@ -1334,6 +1368,35 @@ export function LiveStage() {
                     </div>
                 )}
             </div>
+
+            {/* PAUSED NOTICE BANNER */}
+            {isPaused && (
+                <div className="ipl-panel flex items-center justify-between gap-2 border-[#f5c542]/60 bg-[#2a2108]/85 px-3 py-2 font-mono text-[11px] font-black text-[#ffe07d]">
+                    <span className="inline-flex items-center gap-1.5 uppercase">
+                        <Pause className="h-3.5 w-3.5 text-[#f5c542]" />
+                        Auction Paused — Timer &amp; AI Bidding Frozen
+                    </span>
+                    {isHost() && (
+                        <button
+                            type="button"
+                            disabled={togglingPause}
+                            onClick={async () => {
+                                setTogglingPause(true);
+                                try {
+                                    audio.click();
+                                    await resumeAuction();
+                                } finally {
+                                    setTogglingPause(false);
+                                }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-sm bg-emerald-500 px-2.5 py-1 text-[10px] font-black text-slate-950 uppercase"
+                        >
+                            <Play className="h-3 w-3 fill-current" />
+                            RESUME NOW
+                        </button>
+                    )}
+                </div>
+            )}
 
             {/* PHASE 5: SMART NEXT-UP IN SET PREVIEW TICKER */}
             {player && remainingInActiveSetPlayers.length > 0 && (
@@ -1467,7 +1530,7 @@ export function LiveStage() {
                                 />
                             </div>
 
-                            {room.status === 'paused' && (
+                            {isPaused && (
                                 <div className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-[#f5c542]">
                                     <Pause className="h-3.5 w-3.5" />
                                     PAUSED BY HOST
@@ -1699,9 +1762,12 @@ export function LiveStage() {
                                     <div ref={timerBoxRef} className="text-right">
                                         <div className="inline-flex items-center gap-1 font-mono text-[9px] font-black tracking-widest text-[var(--text-muted)] uppercase sm:text-[10px]">
                                             <Clock className="h-3 w-3 text-[#00b8ff] sm:h-3.5 sm:w-3.5" />
-                                            {room.rtm_on ? 'RTM' : 'TIME'}
+                                            {isPaused ? 'PAUSED' : room.rtm_on ? 'RTM' : 'TIME'}
                                         </div>
-                                        <div className="font-broadcast tabular-nums text-4xl leading-none font-bold text-[#00b8ff] sm:text-6xl">
+                                        <div
+                                            className={`font-broadcast tabular-nums text-4xl leading-none font-bold sm:text-6xl ${isPaused ? 'text-[#f5c542]' : 'text-[#00b8ff]'
+                                                }`}
+                                        >
                                             <span ref={timerTextRef}>
                                                 {(room.bid_sec || 8).toFixed(1)} s
                                             </span>
