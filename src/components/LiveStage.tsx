@@ -74,6 +74,7 @@ import {
     useLiveReactions,
 } from './LiveReactionsOverlay';
 import { ShortlistPlannerModal } from './ShortlistPlannerModal';
+import { MastheadUtilityControls } from './QuickRulesModal';
 
 function splitPlayerName(fullName: string): { first: string; last: string } {
     const parts = (fullName || 'Unknown Player').trim().split(/\s+/);
@@ -1333,6 +1334,7 @@ export function LiveStage() {
                             <VolumeX className="h-3.5 w-3.5 text-rose-400" />
                         )}
                     </button>
+                    <MastheadUtilityControls />
                 </div>
 
                 {myTeam && (

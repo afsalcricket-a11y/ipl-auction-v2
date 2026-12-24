@@ -79,6 +79,7 @@ import {
     useLiveReactions,
 } from './LiveReactionsOverlay';
 import { ShortlistPlannerModal } from './ShortlistPlannerModal';
+import { MastheadUtilityControls } from './QuickRulesModal';
 
 interface OfflineSold {
     pid: number | string;
@@ -1129,14 +1130,17 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             <div className="mx-auto max-w-3xl space-y-4 px-3 py-4 pb-12">
                 <div className="ipl-panel-accent space-y-4 p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 pb-3">
-                        <button
-                            type="button"
-                            onClick={handleExit}
-                            className="hud-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px]"
-                        >
-                            <ArrowLeft className="h-3.5 w-3.5" />
-                            HOME
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={handleExit}
+                                className="hud-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px]"
+                            >
+                                <ArrowLeft className="h-3.5 w-3.5" />
+                                HOME
+                            </button>
+                            <MastheadUtilityControls />
+                        </div>
                         <span className="ipl-skew-both inline-flex items-center gap-1.5 bg-[#00b8ff] px-3 py-0.5 font-mono text-[10px] font-black text-[#041024]">
                             <WifiOff className="h-3 w-3" />
                             OFFLINE BROADCAST ARENA
@@ -1447,6 +1451,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             <VolumeX className="h-3.5 w-3.5 text-rose-400" />
                         )}
                     </button>
+                    <MastheadUtilityControls />
                 </div>
 
                 <button
