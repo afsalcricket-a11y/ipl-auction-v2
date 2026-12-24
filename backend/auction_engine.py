@@ -176,6 +176,7 @@ class AuctionEngine:
         self._locks: Dict[str, asyncio.Lock] = {}
         self._closed_lots: Dict[str, Set[int]] = {}
         self._known_human_teams: Dict[str, Set[str]] = {}
+        self._v2_rooms: Set[str] = set()
         self._lot_opened_at: Dict[str, Tuple[int, datetime]] = {}
         self._rtm_opened_at: Dict[str, Tuple[int, int, datetime]] = {}
         self._last_bid_at: Dict[str, datetime] = {}
@@ -210,6 +211,28 @@ class AuctionEngine:
     def _get_room(self, code: str) -> Optional[Dict[str, Any]]:
         res = self.sb.table("rooms").select("*").eq("code", code).execute()
         return res.data[0] if res.data else None
+
+    def _is_v2_room_sync(self, code: str, room: Optional[Dict[str, Any]] = None) -> bool:
+        """Detect ipl-auction-v2 rooms so the backend loop never collides with the v2 frontend."""
+        if code in self._v2_rooms:
+            return True
+        if room and (room.get("title") or room.get("cur_player") is not None):
+            self._v2_rooms.add(code)
+            return True
+        try:
+            chk = (
+                self.sb.table("room_members")
+                .select("uid")
+                .eq("room_code", code)
+                .limit(1)
+                .execute()
+            )
+            if chk.data:
+                self._v2_rooms.add(code)
+                return True
+        except Exception:
+            pass
+        return False
 
     def _is_ai_room(self, room: Optional[Dict[str, Any]]) -> bool:
         if not room:
@@ -266,7 +289,6 @@ class AuctionEngine:
         self._known_human_teams[code] = set(current_humans)
 
         for team in sorted(newly_claimed):
-            # Bug 3 fix: Lock retention for AI teams taken over mid-auction
             self._lock_team_retention_sync(code, team)
             try:
                 mem_res = (
@@ -447,7 +469,7 @@ class AuctionEngine:
         )
         return {int(r["pid"]) for r in (res.data or []) if r.get("pid") is not None}
 
-    # -------------------- AI AUTO-RETENTION & SEEDING (BUG 2 + AI FEATURE) --------------------
+    # -------------------- AI AUTO-RETENTION & SEEDING --------------------
 
     def _run_ai_retentions_sync(
         self,
@@ -498,7 +520,7 @@ class AuctionEngine:
             role_cnt = {"WK": 0, "BAT": 0, "AR": 0, "BOWL": 0}
 
             for p in candidates:
-                if len(picked) >= 5:  # Keep at least 1 RTM card
+                if len(picked) >= 5:
                     break
                 os_flag = is_overseas(p)
                 if os_flag and os_cnt >= 2:
@@ -560,13 +582,6 @@ class AuctionEngine:
         return ai_picked_map
 
     async def _ensure_room_seeded(self, room: Dict[str, Any], apply_retentions: bool = False):
-        """
-        Ensures:
-        1) If AI + Retention mode, AI franchises automatically retain balanced cores.
-        2) EVERY retained player (up to 6 per team) is marked 'sold' in room_players
-           so they NEVER enter the auction pool (Bug 2 fix).
-        3) Every non-retained player is seeded into room_players as 'pending'.
-        """
         code = room["code"]
         is_ret_mode = self._is_retention_mode(room)
         is_ai = self._is_ai_room(room)
@@ -592,7 +607,6 @@ class AuctionEngine:
             retained_by_team: Dict[str, List[int]] = {t: [] for t in ALL_TEAMS}
             retained_owner_cost: Dict[int, Tuple[str, float]] = {}
 
-            # Always read existing human retentions (regardless of mode string)
             ret_res = (
                 self.sb.table("retention")
                 .select("*")
@@ -617,7 +631,6 @@ class AuctionEngine:
                         retained_by_team[tm].append(pid_int)
                         retained_owner_cost[pid_int] = (tm, slab)
 
-            # AI auto-retention in Retention + AI mode
             ai_cost_override: Dict[str, float] = {}
             if apply_retentions and is_ret_mode and is_ai:
                 ai_picked = self._run_ai_retentions_sync(room, pool_players, retained_by_team)
@@ -788,13 +801,6 @@ class AuctionEngine:
         starting_bid: float = 0.0,
         starting_bidder: Optional[str] = None,
     ) -> Tuple[Optional[str], float, bool]:
-        """
-        Resolves a skipped player or skipped set using:
-          1. Active live bid (if skipping current player mid-bid)
-          2. Human shortlist auto_bid max prices (from room_shortlists)
-          3. Smart AI owner valuations (if AI is enabled)
-        Returns: (winner_team or None, final_price, used_rtm)
-        """
         code = room["code"]
         base_price = float(player.get("base") or 0.2)
         max_cap = float(room.get("max_bid") or 0.0)
@@ -806,7 +812,6 @@ class AuctionEngine:
         if starting_bidder and starting_bidder in teams_stats and starting_bid >= base_price:
             bidders[starting_bidder] = max(bidders.get(starting_bidder, 0.0), round(starting_bid, 2))
 
-        # 1. Human shortlist auto-bidders
         for sl in shortlist_rows:
             if not sl.get("auto_bid"):
                 continue
@@ -823,7 +828,6 @@ class AuctionEngine:
             if limit >= base_price:
                 bidders[tm] = max(bidders.get(tm, 0.0), round(limit, 2))
 
-        # 2. Smart AI franchises
         if is_ai:
             for tm in ALL_TEAMS:
                 if tm in human_teams:
@@ -869,7 +873,6 @@ class AuctionEngine:
 
             price = round(price, 2)
 
-        # Check if an AI prev franchise exercises Smart RTM on the skipped sale
         orig_team = get_orig_team(player)
         if (
             is_ret_mode
@@ -1118,7 +1121,6 @@ class AuctionEngine:
             payload = payload or {}
 
             if act in ("start", "finish_retention"):
-                # Allow enabling AI right when starting retention/auction if sent in payload
                 if "ai_enabled" in payload:
                     room = dict(room)
                     room["ai_enabled"] = bool(payload["ai_enabled"])
@@ -1155,7 +1157,7 @@ class AuctionEngine:
                         "bidder": None,
                         "res_kind": None,
                         "res_pid": None,
-                        "ends_at": None,  # Bug 1 fix: never carry stale ends_at
+                        "ends_at": None,
                         "next_at": iso(now),
                     }
                     if is_ai_mode:
@@ -1360,7 +1362,6 @@ class AuctionEngine:
                     "room", code
                 ).eq("pid", pid).eq("status", "pending").execute()
 
-        # Persist updated purses & RTMs
         for tm, st in teams_stats.items():
             self.sb.table("room_teams").update(
                 {"purse": st["purse"], "rtm": st["rtm"]}
@@ -1373,7 +1374,6 @@ class AuctionEngine:
                 msg += f" (+{len(sold_summary) - 6} more)"
         self._post_chat_sync(code, "⏩ SET SKIPPED", msg)
 
-        # Clear current lot atomically and advance to the next set
         self._lot_opened_at.pop(code, None)
         self._rtm_opened_at.pop(code, None)
         self.sb.table("rooms").update(
@@ -1398,17 +1398,37 @@ class AuctionEngine:
     async def _loop(self):
         while True:
             try:
-                res = await asyncio.to_thread(
-                    lambda: (
-                        self.sb.table("rooms")
-                        .select("code")
-                        .eq("status", "live")
-                        .neq("phase", "retention")
-                        .execute()
-                    )
-                )
+                def _fetch_live_rooms():
+                    try:
+                        return (
+                            self.sb.table("rooms")
+                            .select("code,title,cur_player")
+                            .eq("status", "live")
+                            .neq("phase", "retention")
+                            .execute()
+                        )
+                    except Exception:
+                        return (
+                            self.sb.table("rooms")
+                            .select("code")
+                            .eq("status", "live")
+                            .neq("phase", "retention")
+                            .execute()
+                        )
+
+                res = await asyncio.to_thread(_fetch_live_rooms)
                 for row in res.data or []:
-                    await self._tick_room(row["code"])
+                    code = row.get("code")
+                    if not code:
+                        continue
+                    # Never interfere with ipl-auction-v2 rooms (managed by v2 frontend)
+                    if code in self._v2_rooms or row.get("title") or row.get("cur_player") is not None:
+                        self._v2_rooms.add(code)
+                        continue
+                    try:
+                        await self._tick_room(code)
+                    except Exception as room_exc:
+                        logger.exception("Room tick error (%s): %s", code, room_exc)
             except Exception as exc:
                 logger.exception("Auction loop error: %s", exc)
             await asyncio.sleep(0.12)
@@ -1416,8 +1436,14 @@ class AuctionEngine:
     async def _tick_room(self, code: str):
         async with self.lock_for(code):
             def _tick_sync():
+                if code in self._v2_rooms:
+                    return
+
                 room = self._get_room(code)
                 if not room or room.get("status") != "live" or room.get("phase") == "retention":
+                    return
+
+                if self._is_v2_room_sync(code, room):
                     return
 
                 is_ai_active = self._is_ai_room(room)
@@ -1435,7 +1461,7 @@ class AuctionEngine:
 
                 cur_pid = int(cur_pid)
 
-                # Verify lot is still pending (handles duplicate rows safely)
+                # Verify lot is still active ('pending' or 'live')
                 rp_cur = (
                     self.sb.table("room_players")
                     .select("status")
@@ -1443,7 +1469,7 @@ class AuctionEngine:
                     .eq("pid", cur_pid)
                     .execute()
                 )
-                if rp_cur.data and all(r.get("status") != "pending" for r in rp_cur.data):
+                if rp_cur.data and all(r.get("status") not in ("pending", "live") for r in rp_cur.data):
                     self.sb.table("rooms").update(
                         {"cur": None, "ends_at": None}
                     ).eq("code", code).eq("cur", cur_pid).execute()
@@ -1459,7 +1485,7 @@ class AuctionEngine:
                     self._advance_next_lot_sync(self._get_room(code))
                     return
 
-                # Bug 1 fix: Guard against stale/missing ends_at when a lot first appears
+                # Guard against stale/missing ends_at when a lot first appears
                 ends_at = parse_ts(room.get("ends_at"))
                 tracked = self._lot_opened_at.get(code)
                 if tracked is None or tracked[0] != cur_pid:
@@ -1506,16 +1532,13 @@ class AuctionEngine:
                     return
 
                 if not room.get("rtm_on"):
-                    # Wait briefly after last bid so UI animations stay readable
                     last_bid = self._last_bid_at.get(code)
                     if last_bid and (now - last_bid).total_seconds() < 0.65:
                         return
 
-                    # 1. Human shortlist live auto-bidder
                     if self._try_shortlist_autobid_sync(room, player):
                         return
 
-                    # 2. Smart balanced AI owners
                     if is_ai_active:
                         remaining_s = (ends_at - now).total_seconds()
                         bid_sec = int(room.get("bid_sec") or 6)
@@ -1575,7 +1598,6 @@ class AuctionEngine:
             self._rtm_opened_at[code] = (pid, stage, now)
             return False
 
-        # Natural 1.5s pause so players can read the RTM prompt
         if (now - rtm_track[2]).total_seconds() < 1.5:
             return False
 
@@ -1591,7 +1613,6 @@ class AuctionEngine:
             )
             can_buy = self._can_acquire_stats(stats, player, cur_bid) is None
             if stats["rtm"] > 0 and can_buy and cur_bid <= ai_rtm_max:
-                # Smart counter-offer: push 1-2 increments if comfortably below valuation
                 bump = next_bid_increment(cur_bid)
                 if cur_bid + bump <= ai_rtm_max and stats["purse"] >= cur_bid + bump:
                     offer = round(cur_bid + bump, 2)
@@ -1690,7 +1711,7 @@ class AuctionEngine:
             .eq("pid", pid)
             .execute()
         )
-        if not chk.data or all(r.get("status") != "pending" for r in chk.data):
+        if not chk.data or all(r.get("status") not in ("pending", "live") for r in chk.data):
             closed.add(pid)
             return
 
@@ -1708,7 +1729,6 @@ class AuctionEngine:
             },
         ).execute()
 
-        # Bug 1 fix: Ensure ends_at is cleared after commit_lot_sale so it never leaks
         self.sb.table("rooms").update({"ends_at": None}).eq("code", code).is_(
             "cur", "null"
         ).execute()
@@ -1731,7 +1751,7 @@ class AuctionEngine:
             .update({"status": "unsold"})
             .eq("room", code)
             .eq("pid", pid)
-            .eq("status", "pending")
+            .in_("status", ["pending", "live"])
             .execute()
         )
         closed.add(pid)
@@ -1746,7 +1766,7 @@ class AuctionEngine:
                 "rtm_on": False,
                 "rtm_team": None,
                 "rtm_stage": 1,
-                "ends_at": None,  # Bug 1 fix: always clear ends_at
+                "ends_at": None,
                 "res_kind": "unsold",
                 "res_pid": pid,
                 "res_team": None,
@@ -1774,7 +1794,6 @@ class AuctionEngine:
         )
         raw_pending = [int(r["pid"]) for r in (pend_res.data or [])]
 
-        # Bug 2 fix: Self-heal any retained player that somehow remained 'pending'
         stray_retained = [pid for pid in raw_pending if pid in retained_pids]
         for pid in stray_retained:
             self.sb.table("room_players").update({"status": "sold"}).eq(
