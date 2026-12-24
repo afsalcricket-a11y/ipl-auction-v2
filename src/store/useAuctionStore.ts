@@ -1515,6 +1515,36 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
 
             const normRp = (rpRes.data ?? []).map(normalizeRoomPlayer);
             const membersList = (memRes.data ?? []) as Member[];
+
+            // Immediately boot user back to Home screen if kicked by the host
+            const myMemberRow = membersList.find((m) => m.uid === get().uid);
+            if (myMemberRow?.removed) {
+                activeRoomGuard = '';
+                hydratedShortlistKey = '';
+                get().unsubscribeRoom();
+                try {
+                    localStorage.removeItem('ipl_room_code');
+                } catch {
+                    // ignore
+                }
+                set({
+                    code: '',
+                    room: null,
+                    savedRoomCode: '',
+                    joinCode: '',
+                    pausedLeftMs: 0,
+                    members: [],
+                    roomTeams: [],
+                    roomPlayers: [],
+                    roomShortlists: [],
+                    chat: [],
+                    messages: [],
+                    trades: [],
+                });
+                get().pushToast('You were removed from this auction room by the host.', 'error');
+                return;
+            }
+
             const shortlistRows = (slRes.error ? get().roomShortlists : (slRes.data ?? [])) as RoomShortlistRow[];
             const chatList = ((chatRes.data ?? []) as any[])
                 .slice()
@@ -2067,13 +2097,32 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         },
 
         kickMember: async (memberUid) => {
-            const { room, uid } = get();
+            const { room, uid, members } = get();
             if (!room || room.admin !== uid || memberUid === uid) return;
+            const target = members.find((m) => m.uid === memberUid);
+            const freedTeam = target?.team ?? null;
+
             await supabase
                 .from('room_members')
                 .update({ removed: true, team: null })
                 .eq('room_code', room.code)
                 .eq('uid', memberUid);
+
+            const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
+            await supabase.from('room_chat').insert({
+                room_code: room.code,
+                uid: 'system',
+                name: 'System',
+                text: `${target?.name || 'A manager'} was removed by the host${freedTeam
+                        ? isAiRoom
+                            ? ` — AI took over ${freedTeam}.`
+                            : ` — ${freedTeam} is now open.`
+                        : '.'
+                    }`,
+                is_system: true,
+            });
+
+            get().pushToast(`Removed ${target?.name || 'member'} from the room`, 'info');
             await get().refreshRoom(room.code);
         },
 
@@ -2600,6 +2649,12 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                         ? Number((currentBid + nextBidIncrement(currentBid)).toFixed(2))
                         : baseAmt;
 
+            const maxBidCap = Number((room as any).max_bid || 0);
+            if (maxBidCap > 0 && nextBid > maxBidCap) {
+                get().pushToast(`Exceeds host max bid cap (₹${maxBidCap.toFixed(2)} Cr)`, 'error');
+                return;
+            }
+
             const purse = get().getTeamPurse(myTeam);
             if (nextBid > purse) {
                 get().pushToast(`Not enough purse (${purse.toFixed(2)} Cr left)`, 'error');
@@ -2939,7 +2994,10 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             currentBidder: room.bidder ?? null,
                         });
 
-                        if (pick && get().room?.status === 'live') {
+                        const maxBidCap = Number((room as any).max_bid || 0);
+                        const withinCap = maxBidCap <= 0 || (pick ? pick.nextBid <= maxBidCap : false);
+
+                        if (pick && withinCap && get().room?.status === 'live') {
                             const newEnd = new Date(
                                 get().serverNow() + Number(room.bid_sec || 8) * 1000
                             ).toISOString();
@@ -3773,7 +3831,60 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         updateRoomSettings: async (patch) => {
             const { room, uid } = get();
             if (!room || room.admin !== uid) return;
-            await supabase.from('rooms').update(patch).eq('code', room.code);
+
+            const nextPatch: Record<string, unknown> = { ...(patch as Record<string, unknown>) };
+            if (typeof nextPatch.bid_sec === 'number') {
+                const sec = Math.max(3, Math.min(30, Math.round(nextPatch.bid_sec)));
+                nextPatch.bid_sec = sec;
+                if (room.status === 'live' && room.cur && !room.rtm_on) {
+                    const newEnd = new Date(get().serverNow() + sec * 1000).toISOString();
+                    nextPatch.ends_at = newEnd;
+                    nextPatch.bid_end = newEnd;
+                }
+            }
+
+            const { error } = await supabase
+                .from('rooms')
+                .update(nextPatch)
+                .eq('code', room.code);
+
+            if (error && 'max_bid' in nextPatch) {
+                delete nextPatch.max_bid;
+                if (Object.keys(nextPatch).length > 0) {
+                    await supabase.from('rooms').update(nextPatch).eq('code', room.code);
+                }
+            } else if (error) {
+                get().pushToast(`Setting update failed: ${error.message}`, 'error');
+                return;
+            }
+
+            if (typeof nextPatch.bid_sec === 'number') {
+                await supabase.from('room_chat').insert({
+                    room_code: room.code,
+                    uid: 'system',
+                    name: 'System',
+                    text: `Host updated bid countdown timer to ${nextPatch.bid_sec}s.`,
+                    is_system: true,
+                });
+                get().pushToast(`Bid timer updated to ${nextPatch.bid_sec}s`, 'success');
+            } else if (typeof nextPatch.max_bid === 'number') {
+                const capVal = Number(nextPatch.max_bid);
+                get().pushToast(
+                    capVal > 0 ? `Max bid cap set to ₹${capVal} Cr` : 'Max bid cap removed',
+                    'info'
+                );
+            } else if (typeof nextPatch.ai_enabled === 'boolean') {
+                get().pushToast(
+                    nextPatch.ai_enabled ? 'AI Franchises enabled' : 'AI Franchises disabled',
+                    'info'
+                );
+            } else if (typeof nextPatch.late_join === 'boolean') {
+                get().pushToast(
+                    nextPatch.late_join ? 'Late join enabled' : 'Late join locked',
+                    'info'
+                );
+            }
+
             await get().refreshRoom(room.code);
         },
 
@@ -3986,7 +4097,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             }),
 
         proposeTrade: async (payload) => {
-            const { room, tradeDraft } = get();
+            const { room, tradeDraft, playersMap } = get();
             const fromTeam = get().getMyTeam();
             if (!room || !fromTeam) return;
 
@@ -3995,21 +4106,41 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     ? payload
                     : (((payload?.toTeam || payload?.to) || tradeDraft.toTeam) || tradeDraft.to)
             ) as TeamCode;
-            if (!toTeam) return;
+            if (!toTeam || toTeam === fromTeam) return;
 
-            const givePids = (((payload?.offerPlayers ?? payload?.givePids) ?? payload?.gp) ?? tradeDraft.gp);
-            const getPids = (((payload?.askPlayers ?? payload?.getPids) ?? payload?.rp) ?? tradeDraft.rp);
-            const giveCash = Number((((payload?.giveCash ?? payload?.gc) ?? tradeDraft.gc) ?? 0));
-            const getCash = Number((((payload?.getCash ?? payload?.rc) ?? tradeDraft.rc) ?? 0));
+            const givePids = ((((payload?.offerPlayers ?? payload?.givePids) ?? payload?.gp) ?? tradeDraft.gp) as (number | string)[]).map(String);
+            const getPids = ((((payload?.askPlayers ?? payload?.getPids) ?? payload?.rp) ?? tradeDraft.rp) as (number | string)[]).map(String);
+            const giveCash = Math.max(0, Number((((payload?.giveCash ?? payload?.gc) ?? tradeDraft.gc) ?? 0)));
+            const getCash = Math.max(0, Number((((payload?.getCash ?? payload?.rc) ?? tradeDraft.rc) ?? 0)));
 
-            await supabase.from('room_trades').insert({
+            const partnerIsAi = get().isTeamAi(toTeam);
+            const initialStatus = partnerIsAi ? 'awaiting_host' : 'pending';
+
+            const { error } = await supabase.from('room_trades').insert({
                 room_code: room.code,
                 from_team: fromTeam,
                 to_team: toTeam,
-                offer_players: givePids.map(String),
-                ask_players: getPids.map(String),
-                cash_diff: giveCash - getCash,
-                status: 'pending',
+                offer_players: givePids,
+                ask_players: getPids,
+                cash_diff: Number((giveCash - getCash).toFixed(2)),
+                status: initialStatus,
+            });
+
+            if (error) {
+                get().pushToast(`Trade failed: ${error.message}`, 'error');
+                return;
+            }
+
+            const giveLabel = givePids.map((id) => playersMap[id]?.name || `#${id}`).join(', ');
+            const getLabel = getPids.map((id) => playersMap[id]?.name || `#${id}`).join(', ');
+            await supabase.from('room_chat').insert({
+                room_code: room.code,
+                uid: 'system',
+                name: '🔄 TRADE ALERT',
+                text: `${fromTeam} proposed a trade with ${toTeam}: [${giveLabel || 'No players'}${giveCash > 0 ? ` + ₹${giveCash}Cr` : ''
+                    }] ⇄ [${getLabel || 'No players'}${getCash > 0 ? ` + ₹${getCash}Cr` : ''}]${partnerIsAi ? ' (Awaiting Host Approval)' : ''
+                    }`,
+                is_system: true,
             });
 
             set({
@@ -4026,23 +4157,143 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     getCash: 0,
                 },
             });
+            get().pushToast(
+                partnerIsAi ? `Trade sent to Host for ${toTeam} approval` : `Trade proposal sent to ${toTeam}!`,
+                'success'
+            );
             await get().refreshRoom(room.code);
         },
 
         respondTrade: async (tradeId, action) => {
-            const { room } = get();
+            const { room, trades, roomPlayers, roomTeams, playersMap, retention } = get();
             if (!room) return;
-            const statusMap: Record<string, Trade['status']> = {
-                accept: 'accepted',
-                reject: 'rejected',
-                cancel: 'cancelled',
-                host_approve: 'accepted',
-                host_reject: 'rejected',
-            };
+
+            const trade = trades.find((t) => String(t.id) === String(tradeId)) as any;
+            if (!trade) return;
+
+            const fromTeam = trade.from_team as TeamCode;
+            const toTeam = trade.to_team as TeamCode;
+
+            // Step 1: Receiving partner accepts -> moves to awaiting_host (unless receiver is also host)
+            if (action === 'accept' && !get().isHost()) {
+                await supabase
+                    .from('room_trades')
+                    .update({ status: 'awaiting_host' })
+                    .eq('id', tradeId);
+                await supabase.from('room_chat').insert({
+                    room_code: room.code,
+                    uid: 'system',
+                    name: '🔄 TRADE ALERT',
+                    text: `${toTeam} accepted ${fromTeam}'s trade offer — waiting for Host approval.`,
+                    is_system: true,
+                });
+                get().pushToast('Trade accepted — sent to Host for final approval', 'success');
+                await get().refreshRoom(room.code);
+                return;
+            }
+
+            // Step 2: Host approves & executes the real player + purse swap
+            if (action === 'host_approve' || (action === 'accept' && get().isHost())) {
+                if (!get().isHost()) {
+                    get().pushToast('Only the host can finalize trades', 'warn');
+                    return;
+                }
+
+                const offerIds: string[] = Array.isArray(trade.offer_players)
+                    ? trade.offer_players.map(String)
+                    : [];
+                const askIds: string[] = Array.isArray(trade.ask_players)
+                    ? trade.ask_players.map(String)
+                    : [];
+                const cashDiff = Number(trade.cash_diff || 0); // >0 means fromTeam pays toTeam
+
+                const fromRt = roomTeams.find((x) => x.team === fromTeam);
+                const toRt = roomTeams.find((x) => x.team === toTeam);
+                const fromNewPurse = Number((Number(fromRt?.purse ?? 120) - cashDiff).toFixed(2));
+                const toNewPurse = Number((Number(toRt?.purse ?? 120) + cashDiff).toFixed(2));
+
+                if (fromNewPurse < 0 || toNewPurse < 0) {
+                    get().pushToast('Trade blocked: insufficient purse for cash transfer', 'error');
+                    return;
+                }
+
+                const isOsId = (id: string) => {
+                    const p = playersMap[id];
+                    return Boolean(p?.is_overseas || (p?.country && p.country.toLowerCase() !== 'india'));
+                };
+                const fromCnt = getTeamCounts(roomPlayers, playersMap, fromTeam, retention);
+                const toCnt = getTeamCounts(roomPlayers, playersMap, toTeam, retention);
+
+                const fromNewTotal = fromCnt.total - offerIds.length + askIds.length;
+                const toNewTotal = toCnt.total - askIds.length + offerIds.length;
+                const fromNewOs =
+                    fromCnt.os - offerIds.filter(isOsId).length + askIds.filter(isOsId).length;
+                const toNewOs =
+                    toCnt.os - askIds.filter(isOsId).length + offerIds.filter(isOsId).length;
+
+                if (fromNewTotal > 25 || toNewTotal > 25 || fromNewOs > 8 || toNewOs > 8) {
+                    get().pushToast('Trade blocked: violates 25-squad or 8-overseas limit', 'error');
+                    return;
+                }
+
+                const writes: PromiseLike<any>[] = [
+                    ...offerIds.map((pid) =>
+                        updateRoomPlayerRow(room.code, roomPlayers, pid, { team: toTeam })
+                    ),
+                    ...askIds.map((pid) =>
+                        updateRoomPlayerRow(room.code, roomPlayers, pid, { team: fromTeam })
+                    ),
+                    supabase
+                        .from('room_teams')
+                        .update({ purse: fromNewPurse })
+                        .eq('room_code', room.code)
+                        .eq('team', fromTeam),
+                    supabase
+                        .from('room_teams')
+                        .update({ purse: toNewPurse })
+                        .eq('room_code', room.code)
+                        .eq('team', toTeam),
+                    supabase.from('room_trades').update({ status: 'accepted' }).eq('id', tradeId),
+                ];
+
+                await Promise.all(writes);
+
+                const offerNames = offerIds.map((id) => playersMap[id]?.name || `#${id}`).join(', ');
+                const askNames = askIds.map((id) => playersMap[id]?.name || `#${id}`).join(', ');
+                const cashNote =
+                    cashDiff > 0
+                        ? ` (+₹${cashDiff}Cr from ${fromTeam})`
+                        : cashDiff < 0
+                            ? ` (+₹${Math.abs(cashDiff)}Cr from ${toTeam})`
+                            : '';
+
+                await supabase.from('room_chat').insert({
+                    room_code: room.code,
+                    uid: 'system',
+                    name: '🔄 TRADE ALERT',
+                    text: `OFFICIAL TRADE COMPLETED: ${fromTeam} sent ${offerNames || 'Cash'} ⇄ ${toTeam} sent ${askNames || 'Cash'}${cashNote}!`,
+                    is_system: true,
+                });
+
+                get().pushToast(`Trade completed: ${fromTeam} ⇄ ${toTeam}!`, 'success');
+                await get().refreshRoom(room.code);
+                return;
+            }
+
+            // Reject / Veto / Cancel
+            const nextStatus = action === 'cancel' ? 'cancelled' : 'rejected';
             await supabase
                 .from('room_trades')
-                .update({ status: statusMap[action] ?? 'rejected' })
+                .update({ status: nextStatus })
                 .eq('id', tradeId);
+
+            await supabase.from('room_chat').insert({
+                room_code: room.code,
+                uid: 'system',
+                name: '🔄 TRADE ALERT',
+                text: `Trade between ${fromTeam} and ${toTeam} was ${nextStatus}.`,
+                is_system: true,
+            });
             await get().refreshRoom(room.code);
         },
 
