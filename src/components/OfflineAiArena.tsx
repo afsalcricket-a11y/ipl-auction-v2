@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+    AlertTriangle,
     ArrowLeft,
     Bot,
     ChevronDown,
@@ -16,6 +17,8 @@ import {
     Play,
     RotateCcw,
     SkipForward,
+    Star,
+    TrendingUp,
     Trophy,
     Users,
     Volume2,
@@ -32,6 +35,12 @@ import {
     simulateAiInstantResolution,
     simulateAiSetResolution,
 } from '../lib/aiBrain';
+import {
+    computePlayerMarketGuide,
+    getMarketScoutSignal,
+    loadShortlistSnapshot,
+    persistShortlistSnapshot,
+} from '../lib/scoutIntel';
 import {
     buildPresetPool,
     buildSquadAdvice,
@@ -69,6 +78,7 @@ import {
     ReactionBar,
     useLiveReactions,
 } from './LiveReactionsOverlay';
+import { ShortlistPlannerModal } from './ShortlistPlannerModal';
 
 interface OfflineSold {
     pid: number | string;
@@ -223,6 +233,10 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const playersMap = useAuctionStore((s) => s.playersMap);
     const soundOn = useAuctionStore((s) => s.soundOn);
     const toggleSound = useAuctionStore((s) => s.toggleSound);
+    const watchlist = useAuctionStore((s) => s.watchlist);
+    const watchMax = useAuctionStore((s) => s.watchMax);
+    const toggleWatch = useAuctionStore((s) => s.toggleWatch);
+    const setWatchMaxPrice = useAuctionStore((s) => s.setWatchMaxPrice);
 
     const [myTeam, setMyTeam] = useState<TeamCode>('CSK');
     const [teamCount, setTeamCount] = useState<3 | 10>(10);
@@ -253,6 +267,10 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const [proxyExpanded, setProxyExpanded] = useState(false);
     const [proxyNotice, setProxyNotice] = useState<string | null>(null);
     const [mobileSheet, setMobileSheet] = useState<'none' | 'teams' | 'history'>('none');
+    const [shortlistModal, setShortlistModal] = useState<{ open: boolean; query: string }>({
+        open: false,
+        query: '',
+    });
     const [selectedUnsoldIds, setSelectedUnsoldIds] = useState<string[]>([]);
 
     const [banner, setBanner] = useState<{
@@ -296,6 +314,25 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     }, []);
 
     useEffect(() => () => clearNextLotTimer(), [clearNextLotTimer]);
+
+    // Hydrate saved shortlist from localStorage once if store shortlist is empty
+    useEffect(() => {
+        const st = useAuctionStore.getState();
+        if (Object.keys(st.watchlist).length > 0) return;
+        const saved = loadShortlistSnapshot();
+        if (!saved) return;
+        for (const [pid, isStarred] of Object.entries(saved.watchlist)) {
+            if (!isStarred) continue;
+            const cap = Number(saved.watchMax[pid] || 0);
+            const auto = Boolean(saved.autoBidEnabled[pid]);
+            if (auto && cap > 0) {
+                st.setProxyBid(pid, cap, true);
+            } else {
+                st.toggleWatch(pid);
+                if (cap > 0) st.setWatchMaxPrice(pid, cap);
+            }
+        }
+    }, []);
 
     const handleToggleSound = () => {
         haptics.tap();
@@ -356,10 +393,12 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         return loaded.length ? loaded : OFFLINE_FALLBACK_POOL;
     }, [playersMap]);
 
-    const selectedPresetCount = useMemo(
-        () => buildPresetPool(uniqueCatalog, poolPreset).length,
+    const presetPreviewPool = useMemo(
+        () => buildPresetPool(uniqueCatalog, poolPreset),
         [uniqueCatalog, poolPreset]
     );
+
+    const selectedPresetCount = presetPreviewPool.length;
 
     const startOfflineAuction = () => {
         clearNextLotTimer();
@@ -371,8 +410,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             teamCount === 10 ? [...TEAMS] : [myTeam, others[0], others[1]];
         setActiveTeams(chosenTeams);
 
-        const presetPool = buildPresetPool(uniqueCatalog, poolPreset);
-        const shuffledPool = buildShuffledSetPool(presetPool);
+        const shuffledPool = buildShuffledSetPool(presetPreviewPool);
 
         setPool(shuffledPool);
         setIndex(0);
@@ -444,18 +482,33 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
 
     const currentPlayer = pool[index] ?? null;
 
-    // Reset proxy ceiling controls on every new lot
+    // Auto-arm pre-planned Proxy Auto-Bid cap from Shortlist when a new lot enters the block
     useEffect(() => {
-        setProxyOn(false);
-        setProxyCap(0);
         setProxyExpanded(false);
         setProxyNotice(null);
         lastUrgentSecRef.current = null;
-        if (currentPlayer) {
-            const base = resolveBasePriceCr(currentPlayer);
-            setProxyInput(Math.max(base + 2, 4).toFixed(2));
-        } else {
+
+        if (!currentPlayer) {
+            setProxyOn(false);
+            setProxyCap(0);
             setProxyInput('');
+            return;
+        }
+
+        const pidStr = String(currentPlayer.id);
+        const st = useAuctionStore.getState();
+        const savedCap = Number(st.watchMax[pidStr] || 0);
+        const preArmed = Boolean(st.autoBidEnabled?.[pidStr] && savedCap > 0);
+        const guide = computePlayerMarketGuide(currentPlayer);
+
+        if (preArmed) {
+            setProxyCap(savedCap);
+            setProxyInput(savedCap.toFixed(2));
+            setProxyOn(true);
+        } else {
+            setProxyOn(false);
+            setProxyCap(savedCap > 0 ? savedCap : 0);
+            setProxyInput((savedCap > 0 ? savedCap : guide.fairValue).toFixed(2));
         }
     }, [index, currentPlayer?.id]);
 
@@ -773,7 +826,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setUserPassed(true);
     }, [currentPlayer, paused, banner, bidder, myTeam, userPassed]);
 
-    // Desktop keyboard shortcuts (Space = Bid, P = Pass, F = Franchises, U = Pool Tracker)
+    // Desktop keyboard shortcuts (Space = Bid, P = Pass, F = Franchises, U = Pool Tracker, S = Shortlist)
     useEffect(() => {
         if (!started) return;
         const onKeyDown = (e: KeyboardEvent) => {
@@ -783,6 +836,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 franchiseModal.open ||
                 poolDrawer.open ||
                 finaleHub.open ||
+                shortlistModal.open ||
                 mobileSheet !== 'none';
 
             if (e.code === 'Space' && !modalBlocking) {
@@ -799,6 +853,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 }));
             } else if (e.key.toLowerCase() === 'u') {
                 setPoolDrawer((cur) => ({ open: !cur.open, tab: 'upcoming' }));
+            } else if (e.key.toLowerCase() === 's') {
+                setShortlistModal((cur) => ({ open: !cur.open, query: '' }));
             }
         };
         window.addEventListener('keydown', onKeyDown);
@@ -808,6 +864,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         franchiseModal.open,
         poolDrawer.open,
         finaleHub.open,
+        shortlistModal.open,
         mobileSheet,
         placeUserBid,
         handlePassLot,
@@ -1013,9 +1070,20 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         return out;
     }, [pool, sold, index]);
 
+    const offlineUpcomingPlayers = useMemo(
+        () => offlinePoolEntries.filter((e) => e.status === 'upcoming').map((e) => e.player),
+        [offlinePoolEntries]
+    );
+
     const offlineSoldCount = offlinePoolEntries.filter((e) => e.status === 'sold').length;
     const offlineUnsoldCount = offlinePoolEntries.filter((e) => e.status === 'unsold').length;
-    const offlineUpcomingCount = offlinePoolEntries.filter((e) => e.status === 'upcoming').length;
+    const offlineUpcomingCount = offlineUpcomingPlayers.length;
+
+    const plannerPlayers = started ? offlineUpcomingPlayers : presetPreviewPool;
+    const shortlistCount = useMemo(
+        () => plannerPlayers.filter((p) => Boolean(watchlist[String(p.id)])).length,
+        [plannerPlayers, watchlist]
+    );
 
     const launchOfflineAcceleratedRound = () => {
         const chosen =
@@ -1113,8 +1181,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             IPL <span className="text-[#f5c542]">OFFLINE VS AI</span> AUCTION
                         </h2>
                         <p className="mt-1 text-xs text-[var(--text-muted)]">
-                            Choose Mega, Mini, or Blitz pools with autonomous AI bidding, live team
-                            scouting, proxy auto-bid caps, and need-based AI set simulation.
+                            Scout players and pre-set Auto-Bid ceilings in your War-Room Shortlist
+                            before entering the floor.
                         </p>
                     </div>
 
@@ -1241,6 +1309,19 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         </div>
                     </div>
 
+                    {/* PHASE 5: PRE-AUCTION WAR-ROOM SHORTLIST LAUNCHER */}
+                    <button
+                        type="button"
+                        onClick={() => {
+                            audio.click();
+                            setShortlistModal({ open: true, query: '' });
+                        }}
+                        className="hud-btn-secondary flex w-full items-center justify-center gap-2 border-[#f5c542]/60 py-2.5 font-mono text-xs text-[#f5c542]"
+                    >
+                        <Star className="h-4 w-4 fill-current" />
+                        WAR-ROOM SHORTLIST &amp; AUTO-BID PLANNER ({shortlistCount} TARGETS READY)
+                    </button>
+
                     <button
                         type="button"
                         onClick={startOfflineAuction}
@@ -1250,6 +1331,15 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         ENTER {poolPreset.toUpperCase()} FLOOR ({selectedPresetCount} PLAYERS)
                     </button>
                 </div>
+
+                {shortlistModal.open && (
+                    <ShortlistPlannerModal
+                        open={shortlistModal.open}
+                        players={presetPreviewPool}
+                        initialQuery={shortlistModal.query}
+                        onClose={() => setShortlistModal({ open: false, query: '' })}
+                    />
+                )}
             </div>
         );
     }
@@ -1259,9 +1349,25 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const currentSetNum = currentPlayer ? resolveSetNumber(currentPlayer) : 1;
     const totalSets = Math.max(1, ...pool.map((p) => resolveSetNumber(p)));
     const remainingTotal = Math.max(0, pool.length - index);
-    const remainingInCurrentSet = currentPlayer
-        ? pool.slice(index + 1).filter((p) => resolveSetNumber(p) === currentSetNum).length
-        : 0;
+
+    const remainingInActiveSetPlayers = currentPlayer
+        ? pool
+            .slice(index + 1)
+            .filter((p) => resolveSetNumber(p) === currentSetNum)
+            .sort(
+                (a, b) =>
+                    Number(Boolean(watchlist[String(b.id)])) -
+                    Number(Boolean(watchlist[String(a.id)])) ||
+                    Number(b.rating ?? 80) - Number(a.rating ?? 80)
+            )
+        : [];
+    const remainingInCurrentSet = remainingInActiveSetPlayers.length;
+
+    const curPidStr = currentPlayer ? String(currentPlayer.id) : '';
+    const watched = Boolean(curPidStr && watchlist[curPidStr]);
+    const wLimit = curPidStr ? Number(watchMax[curPidStr] || 0) : 0;
+    const overLimit = watched && wLimit > 0 && curBid > wLimit;
+    const scoutSignal = getMarketScoutSignal(currentPlayer, bidder ? curBid : currentBase);
 
     const nextBid = bidder
         ? Number((curBid + nextBidIncrement(curBid)).toFixed(2))
@@ -1363,7 +1469,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 </button>
             </div>
 
-            {/* SUB-HEADER TELEMETRY STRIP (SINGLE-LINE ON MOBILE) */}
+            {/* SUB-HEADER TELEMETRY STRIP */}
             <div className="ipl-panel flex items-center justify-between gap-2 overflow-hidden pr-2.5 text-[10px] sm:pr-3 sm:text-[11px]">
                 <div className="flex min-w-0 items-center gap-2 sm:gap-3">
                     <span className="ipl-skew-right shrink-0 bg-[#00b8ff] px-2.5 py-1 font-mono text-[10px] font-black tracking-wider text-[#041024] uppercase sm:px-3.5 sm:py-1.5 sm:text-[11px]">
@@ -1385,6 +1491,18 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             {/* HORIZONTAL NO-WRAP TACTICAL CONTROL BAR */}
             <div className="ipl-panel flex items-center justify-between gap-2 overflow-x-auto no-scrollbar px-2.5 py-1.5 font-mono text-[10px]">
                 <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            audio.click();
+                            setShortlistModal({ open: true, query: '' });
+                        }}
+                        title="Open War-Room Shortlist & Pre-Set Auto-Bid Planner (Hotkey: S)"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/55 px-2 py-1.5 text-[10px] text-[#f5c542]"
+                    >
+                        <Star className="h-3 w-3 fill-current" />
+                        SHORTLIST ({shortlistCount})
+                    </button>
                     <button
                         type="button"
                         onClick={() => {
@@ -1423,7 +1541,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             setFinaleHub({ open: true, tab: 'pitch' });
                         }}
                         title="Open Pitch Playing XI Builder, PNG Poster, Auction Awards & Playoff Simulator"
-                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/50 px-2 py-1.5 text-[10px] text-[#f5c542]"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/45 px-2 py-1.5 text-[10px] text-[#f5c542]"
                     >
                         <Trophy className="h-3 w-3" />
                         XI &amp; PLAYOFFS
@@ -1480,6 +1598,52 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     </button>
                 </div>
             </div>
+
+            {/* PHASE 5: SMART NEXT-UP IN SET PREVIEW TICKER */}
+            {currentPlayer && remainingInActiveSetPlayers.length > 0 && (
+                <div className="ipl-panel flex items-center gap-2 overflow-x-auto no-scrollbar px-2.5 py-1.5 font-mono text-[10px]">
+                    <span className="shrink-0 font-black tracking-wider text-[#00b8ff] uppercase">
+                        NEXT IN SET {currentSetNum} ({remainingInCurrentSet}):
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                        {remainingInActiveSetPlayers.slice(0, 6).map((up) => {
+                            const isTarget = Boolean(watchlist[String(up.id)]);
+                            return (
+                                <button
+                                    key={String(up.id)}
+                                    type="button"
+                                    onClick={() => {
+                                        haptics.tap();
+                                        setShortlistModal({ open: true, query: up.name });
+                                    }}
+                                    title={`Tap to shortlist or pre-set Auto-Bid cap for ${up.name}`}
+                                    className={`inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 transition ${isTarget
+                                            ? 'border-[#f5c542] bg-[#f5c542]/15 font-black text-[#ffe07d]'
+                                            : 'border-white/15 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
+                                        }`}
+                                >
+                                    {isTarget && (
+                                        <Star className="h-2.5 w-2.5 fill-current text-[#f5c542]" />
+                                    )}
+                                    <span>{up.name}</span>
+                                    <span className="text-[9px] text-[#00b8ff]">
+                                        ({up.rating ?? 80})
+                                    </span>
+                                </button>
+                            );
+                        })}
+                        {remainingInActiveSetPlayers.length > 6 && (
+                            <button
+                                type="button"
+                                onClick={() => setPoolDrawer({ open: true, tab: 'upcoming' })}
+                                className="px-1.5 text-[9px] font-black text-slate-400 hover:text-white"
+                            >
+                                +{remainingInActiveSetPlayers.length - 6} MORE
+                            </button>
+                        )}
+                    </div>
+                </div>
+            )}
 
             {/* MAIN TWO-COLUMN FLOOR */}
             <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 lg:gap-3">
@@ -1709,6 +1873,20 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                 className={`ipl-panel-accent p-3 sm:p-4 ${bidTape.length >= 5 ? 'war-pulse' : ''
                                     }`}
                             >
+                                {watched && (
+                                    <div
+                                        className={`mb-2 flex items-center gap-2 rounded-sm border px-2.5 py-1 font-mono text-[10px] font-black uppercase ${overLimit
+                                                ? 'border-rose-400 bg-rose-950/80 text-rose-200'
+                                                : 'border-[#f5c542] bg-[#2a2208]/80 text-[#ffe07d]'
+                                            }`}
+                                    >
+                                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                        {overLimit
+                                            ? `SHORTLIST ALERT — OVER ${formatCr(wLimit)} LIMIT`
+                                            : `SHORTLIST TARGET${wLimit > 0 ? ` · MAX ${formatCr(wLimit)}` : ''}`}
+                                    </div>
+                                )}
+
                                 <div className="flex items-stretch gap-3 sm:gap-4">
                                     <PlayerPhoto
                                         player={currentPlayer}
@@ -1718,14 +1896,53 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
 
                                     <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
                                         <div>
-                                            {nameParts.first && (
-                                                <div className="truncate text-sm leading-tight font-semibold italic text-slate-200 sm:text-lg">
-                                                    {nameParts.first}
+                                            <div className="flex items-start justify-between gap-2">
+                                                <div className="min-w-0">
+                                                    {nameParts.first && (
+                                                        <div className="truncate text-sm leading-tight font-semibold italic text-slate-200 sm:text-lg">
+                                                            {nameParts.first}
+                                                        </div>
+                                                    )}
+                                                    <h3 className="font-broadcast truncate text-4xl leading-[0.9] font-bold italic text-white sm:text-6xl">
+                                                        {nameParts.last}
+                                                    </h3>
                                                 </div>
-                                            )}
-                                            <h3 className="font-broadcast truncate text-4xl leading-[0.9] font-bold italic text-white sm:text-6xl">
-                                                {nameParts.last}
-                                            </h3>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        audio.click();
+                                                        haptics.tap();
+                                                        toggleWatch(curPidStr);
+                                                        if (!watched && wLimit <= 0) {
+                                                            setWatchMaxPrice(
+                                                                curPidStr,
+                                                                scoutSignal.fairValue
+                                                            );
+                                                        }
+                                                        const next = useAuctionStore.getState();
+                                                        persistShortlistSnapshot({
+                                                            watchlist: next.watchlist,
+                                                            watchMax: next.watchMax,
+                                                            autoBidEnabled: next.autoBidEnabled,
+                                                        });
+                                                    }}
+                                                    title={
+                                                        watched
+                                                            ? 'Remove from shortlist'
+                                                            : 'Star as shortlist target'
+                                                    }
+                                                    className={`shrink-0 rounded-sm border p-1 transition ${watched
+                                                            ? 'border-[#f5c542] bg-[#f5c542]/20 text-[#f5c542]'
+                                                            : 'border-white/15 bg-[#061533] text-slate-400 hover:border-[#f5c542] hover:text-[#f5c542]'
+                                                        }`}
+                                                >
+                                                    <Star
+                                                        className={`h-3.5 w-3.5 ${watched ? 'fill-current' : ''
+                                                            }`}
+                                                    />
+                                                </button>
+                                            </div>
                                             <div className="mt-1 h-0.5 w-16 bg-[#00b8ff] sm:mt-1.5 sm:w-24" />
 
                                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:mt-2.5 sm:gap-2">
@@ -1798,12 +2015,16 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                 </div>
                             </div>
 
-                            {/* 2. CURRENT BID + CYAN TIMER + COLLAPSIBLE PROXY + LIVE REACTIONS */}
+                            {/* 2. CURRENT BID + SCOUT METER + TIMER + COLLAPSIBLE PROXY + REACTIONS */}
                             <div className="ipl-panel-accent overflow-hidden">
                                 <div className="flex items-center justify-between gap-3 px-3 py-2.5 sm:px-4 sm:py-3.5">
                                     <div className="flex items-center gap-3 sm:gap-4">
                                         {bidder ? (
-                                            <TeamShield team={bidder} size="md" className="sm:h-12 sm:w-12" />
+                                            <TeamShield
+                                                team={bidder}
+                                                size="md"
+                                                className="sm:h-12 sm:w-12"
+                                            />
                                         ) : (
                                             <span className="flex h-10 w-10 items-center justify-center rounded-sm border border-[#3898ff]/40 bg-[#061533] text-[#f5c542] sm:h-12 sm:w-12">
                                                 <Gavel className="h-5 w-5 sm:h-6 sm:w-6" />
@@ -1811,8 +2032,21 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                         )}
 
                                         <div>
-                                            <div className="font-mono text-[9px] font-black tracking-widest text-[var(--text-muted)] uppercase sm:text-[10px]">
-                                                {bidder ? 'CURRENT BID' : 'BASE PRICE'}
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span className="font-mono text-[9px] font-black tracking-widest text-[var(--text-muted)] uppercase sm:text-[10px]">
+                                                    {bidder ? 'CURRENT BID' : 'BASE PRICE'}
+                                                </span>
+                                                {/* PHASE 5: LIVE SCOUT VALUE METER */}
+                                                <span
+                                                    title={scoutSignal.detail}
+                                                    className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[9px] font-black uppercase ${scoutSignal.badgeClass}`}
+                                                >
+                                                    <TrendingUp className="h-2.5 w-2.5" />
+                                                    {scoutSignal.label}
+                                                    <span className="hidden opacity-85 sm:inline">
+                                                        · EST {formatCr(scoutSignal.fairValue)}
+                                                    </span>
+                                                </span>
                                             </div>
                                             <div className="font-broadcast tabular-nums text-4xl leading-none font-bold text-[#f5c542] sm:text-6xl">
                                                 {curBid.toFixed(2)} Cr
@@ -1962,7 +2196,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                 )}
                             </div>
 
-                            {/* 3. DESKTOP BID HISTORY PANEL (Mobile opens via bottom sheet) */}
+                            {/* 3. DESKTOP BID HISTORY PANEL */}
                             <div className="ipl-panel hidden overflow-hidden lg:block">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 bg-[#07193c] pr-3">
                                     <span className="ipl-skew-right bg-[#f5c542] px-4 py-1 font-mono text-[11px] font-black tracking-wider text-[#041024] uppercase">
@@ -2231,6 +2465,15 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     franchises={franchiseOverviewList}
                     myTeam={myTeam}
                     onClose={() => setFinaleHub((s) => ({ ...s, open: false }))}
+                />
+            )}
+
+            {shortlistModal.open && (
+                <ShortlistPlannerModal
+                    open={shortlistModal.open}
+                    players={offlineUpcomingPlayers}
+                    initialQuery={shortlistModal.query}
+                    onClose={() => setShortlistModal({ open: false, query: '' })}
                 />
             )}
         </div>
