@@ -1,4 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+    getPhotoCandidates,
+    loadPhotoManifest,
+    type PhotoManifest,
+} from '../lib/photoResolver';
 import { supabase } from '../store/useAuctionStore';
 import { TEAM_COLORS, type Player, type TeamCode } from '../types/auction';
 
@@ -6,6 +11,7 @@ const PHOTO_CACHE_PREFIX = 'ipl_pimg_v2:';
 const CUSTOM_PHOTO_PREFIX = 'ipl_pimg_custom_v1:';
 const PHOTO_EVENT = 'ipl-player-photo-updated';
 const STORAGE_BUCKET = 'player-photos';
+const BASE_URL = import.meta.env.BASE_URL || './';
 
 const memoryPhotoCache = new Map<string, string>();
 const inFlightRequests = new Map<string, Promise<string>>();
@@ -99,12 +105,12 @@ function slugifyName(name: string): string {
 
 function upgradeThumbResolution(url: string): string {
     if (!url) return '';
-    return url.replace(/\/\d+px-/, '/400px-');
+    return url.replace(/\/\d+px-/, '/330px-');
 }
 
 function getDirectPlayerPhoto(player?: Player | null): string {
     if (!player) return '';
-    const raw = player as Player & Record<string, any>;
+    const raw = player as Player & Record<string, unknown>;
     const candidates = [
         raw.photo_url,
         raw.photo,
@@ -183,7 +189,6 @@ function writeCachedPhoto(nameKey: string, url: string) {
     }
 }
 
-// Resize image client-side so uploads are fast and lightweight (~30-60 KB)
 async function compressImageFile(file: File): Promise<{ blob: Blob; dataUrl: string }> {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -220,7 +225,6 @@ async function compressImageFile(file: File): Promise<{ blob: Blob; dataUrl: str
     });
 }
 
-// Upload photo to Supabase Storage + players table (with instant local fallback)
 export async function uploadPlayerPhotoFile(
     player: Player,
     file: File
@@ -287,7 +291,7 @@ async function fetchWikiSearchImage(query: string): Promise<string> {
         const res = await fetch(
             `https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
                 query
-            )}&gsrlimit=3&prop=pageimages|description&piprop=thumbnail&pithumbsize=400&format=json&origin=*`
+            )}&gsrlimit=3&prop=pageimages|description&piprop=thumbnail&pithumbsize=330&format=json&origin=*`
         );
         if (!res.ok) return '';
         const json = await res.json();
@@ -392,58 +396,134 @@ export function PlayerPhoto({
     className?: string;
     showBadge?: boolean;
 }) {
-    const customUrl = readCustomPlayerPhoto(player?.name);
-    const directUrl = customUrl || getDirectPlayerPhoto(player);
-    const [resolvedUrl, setResolvedUrl] = useState<string>(directUrl);
-    const [imgFailed, setImgFailed] = useState(false);
+    const [manifest, setManifest] = useState<PhotoManifest | null>(null);
+    const [manifestLoaded, setManifestLoaded] = useState(false);
+    const [customBump, setCustomBump] = useState(0);
+    const [wikiUrl, setWikiUrl] = useState<string>('');
+    const [candidateIndex, setCandidateIndex] = useState(0);
 
+    // Load local public/player-photos.json manifest once
     useEffect(() => {
-        const key = normPhotoKey(player?.name);
-        setImgFailed(false);
+        let active = true;
+        void loadPhotoManifest(BASE_URL).then((loaded) => {
+            if (!active) return;
+            setManifest(loaded);
+            setManifestLoaded(true);
+        });
+        return () => {
+            active = false;
+        };
+    }, []);
 
-        if (directUrl) {
-            setResolvedUrl(directUrl);
-        } else if (key) {
-            const cached = readCachedPhoto(key);
-            if (cached !== null) {
-                setResolvedUrl(cached);
-            } else {
-                let alive = true;
-                setResolvedUrl('');
-                void resolvePlayerPhotoAsync(player!.name).then((url) => {
-                    if (alive && url) setResolvedUrl(url);
-                });
-                return () => {
-                    alive = false;
-                };
-            }
-        } else {
-            setResolvedUrl('');
-        }
-    }, [player?.id, player?.name, directUrl]);
-
+    // Listen for Photo Studio uploads or runtime resolution updates
     useEffect(() => {
         const key = normPhotoKey(player?.name);
         if (!key) return;
         const onPhotoUpdate = (ev: Event) => {
             const detail = (ev as CustomEvent<{ key: string; url: string }>).detail;
-            if (detail?.key === key && detail.url) {
-                setImgFailed(false);
-                setResolvedUrl(detail.url);
+            if (detail?.key === key) {
+                setCustomBump((n) => n + 1);
+                setCandidateIndex(0);
             }
         };
         window.addEventListener(PHOTO_EVENT, onPhotoUpdate);
         return () => window.removeEventListener(PHOTO_EVENT, onPhotoUpdate);
     }, [player?.name]);
 
-    const prevTeam = (player?.team26 || player?.prev_team || player?.cur_team) as
-        | TeamCode
-        | undefined;
+    const rawPlayer = player as (Player & Record<string, unknown>) | null | undefined;
+    const customUrl = useMemo(
+        () => readCustomPlayerPhoto(player?.name),
+        [player?.name, customBump]
+    );
+    const directUrl = getDirectPlayerPhoto(player);
+
+    // Pull bundled portrait URLs from public/player-photos.json
+    const manifestUrls = useMemo(() => {
+        if (!player || !manifest) return [];
+        return getPhotoCandidates(
+            {
+                id: player.id,
+                name: player.name,
+                photo_local:
+                    typeof rawPlayer?.photo_local === 'string'
+                        ? rawPlayer.photo_local
+                        : null,
+            },
+            manifest,
+            BASE_URL
+        );
+    }, [player, rawPlayer?.photo_local, manifest]);
+
+    const localRealPhotos = useMemo(
+        () => manifestUrls.filter((u) => !u.toLowerCase().endsWith('.svg')),
+        [manifestUrls]
+    );
+    const localSvgPhotos = useMemo(
+        () => manifestUrls.filter((u) => u.toLowerCase().endsWith('.svg')),
+        [manifestUrls]
+    );
+
+    // Only hit live Wikipedia API if no custom upload, no DB photo, and no bundled real photo exist
+    useEffect(() => {
+        const key = normPhotoKey(player?.name);
+        if (!key || customUrl || directUrl || localRealPhotos.length > 0) {
+            setWikiUrl('');
+            return;
+        }
+        if (!manifestLoaded) return;
+
+        const cached = readCachedPhoto(key);
+        if (cached !== null) {
+            setWikiUrl(cached);
+            return;
+        }
+
+        let alive = true;
+        setWikiUrl('');
+        void resolvePlayerPhotoAsync(player!.name).then((url) => {
+            if (alive && url) setWikiUrl(url);
+        });
+        return () => {
+            alive = false;
+        };
+    }, [player?.id, player?.name, customUrl, directUrl, localRealPhotos.length, manifestLoaded]);
+
+    // Priority chain: Custom upload -> DB URL -> Bundled real photo -> Cached/Wiki -> Bundled jersey SVG
+    const candidates = useMemo(() => {
+        const list: string[] = [];
+        const add = (u?: string) => {
+            if (u && !list.includes(u)) list.push(u);
+        };
+        add(customUrl);
+        add(directUrl);
+        localRealPhotos.forEach(add);
+        add(wikiUrl);
+        localSvgPhotos.forEach(add);
+        return list;
+    }, [customUrl, directUrl, localRealPhotos, wikiUrl, localSvgPhotos]);
+
+    useEffect(() => {
+        setCandidateIndex(0);
+    }, [player?.id, player?.name, candidates.length]);
+
+    const activeSrc = candidates[candidateIndex] || '';
+
+    const team27 =
+        typeof rawPlayer?.team27 === 'string' && rawPlayer.team27
+            ? (rawPlayer.team27 as TeamCode)
+            : undefined;
+    const poolTag =
+        typeof rawPlayer?.pool_tag === 'string' ? rawPlayer.pool_tag : '';
+
+    const displayTeam = (team27 ||
+        player?.team26 ||
+        player?.prev_team ||
+        player?.cur_team) as TeamCode | undefined;
+
     const accent =
         teamAccent ||
-        (prevTeam && TEAM_COLORS[prevTeam] ? TEAM_COLORS[prevTeam] : '#00b8ff');
+        (displayTeam && TEAM_COLORS[displayTeam] ? TEAM_COLORS[displayTeam] : '#00b8ff');
     const initials = getPlayerInitials(player?.name);
-    const showPhoto = Boolean(resolvedUrl && !imgFailed);
     const isTinyAvatar = /\b(h-7|h-8|h-9|h-10)\b/.test(className);
     const renderBadge = showBadge ?? !isTinyAvatar;
     const gradId = `jg_${String(player?.id ?? initials).replace(/[^a-zA-Z0-9]/g, '')}`;
@@ -463,13 +543,13 @@ export function PlayerPhoto({
                 }}
             />
 
-            {showPhoto ? (
+            {activeSrc ? (
                 <img
-                    src={resolvedUrl}
+                    src={activeSrc}
                     alt={player?.name || 'Player'}
                     loading={isTinyAvatar ? 'lazy' : 'eager'}
                     referrerPolicy="no-referrer"
-                    onError={() => setImgFailed(true)}
+                    onError={() => setCandidateIndex((i) => i + 1)}
                     className="relative z-10 h-full w-full object-cover object-top"
                 />
             ) : (
@@ -535,12 +615,24 @@ export function PlayerPhoto({
                 </div>
             )}
 
-            {renderBadge && prevTeam && (
+            {renderBadge && poolTag === 'withdrawn_2027' && (
+                <span className="absolute top-1.5 left-1.5 z-20 rounded-sm bg-rose-600/95 px-1.5 py-0.5 font-mono text-[8px] font-black tracking-wide text-white shadow">
+                    WITHDRAWN
+                </span>
+            )}
+
+            {renderBadge && poolTag === 'retained_2027' && (
+                <span className="absolute top-1.5 left-1.5 z-20 rounded-sm bg-emerald-600/95 px-1.5 py-0.5 font-mono text-[8px] font-black tracking-wide text-white shadow">
+                    RET 27
+                </span>
+            )}
+
+            {renderBadge && displayTeam && (
                 <span
                     className="absolute right-1.5 bottom-1.5 z-20 rounded-sm px-1.5 py-0.5 font-mono text-[9px] font-black text-white shadow"
-                    style={{ backgroundColor: TEAM_COLORS[prevTeam] || '#0f172a' }}
+                    style={{ backgroundColor: TEAM_COLORS[displayTeam] || '#0f172a' }}
                 >
-                    {prevTeam}
+                    {displayTeam}
                 </span>
             )}
         </div>

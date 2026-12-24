@@ -1,0 +1,2502 @@
+[
+    {
+        "id":  1,
+        "name":  "Virat Kohli",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  2,
+        "name":  "Jasprit Bumrah",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  3,
+        "name":  "Hardik Pandya",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  "PBKS",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  4,
+        "name":  "Rishabh Pant",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  "DC",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  5,
+        "name":  "Rohit Sharma",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  6,
+        "name":  "Rashid Khan",
+        "role":  "Bowler (spin)",
+        "country":  "Afghanistan",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  7,
+        "name":  "Suryakumar Yadav",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  8,
+        "name":  "Shreyas Iyer",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  9,
+        "name":  "Shubman Gill",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  10,
+        "name":  "Yashasvi Jaiswal",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  11,
+        "name":  "Heinrich Klaasen",
+        "role":  "WK-Batter",
+        "country":  "South Africa",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  12,
+        "name":  "Pat Cummins",
+        "role":  "Bowler (pace)",
+        "country":  "Australia",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  13,
+        "name":  "Cameron Green",
+        "role":  "All-rounder",
+        "country":  "Australia",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  14,
+        "name":  "Sanju Samson",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  15,
+        "name":  "Ravindra Jadeja",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  16,
+        "name":  "Arshdeep Singh",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  "MI",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  17,
+        "name":  "Jos Buttler",
+        "role":  "WK-Batter",
+        "country":  "England",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  18,
+        "name":  "Mitchell Starc",
+        "role":  "Bowler (pace)",
+        "country":  "Australia",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  19,
+        "name":  "KL Rahul",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  20,
+        "name":  "Kuldeep Yadav",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  "LSG",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  21,
+        "name":  "Ruturaj Gaikwad",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  22,
+        "name":  "Travis Head",
+        "role":  "Batter",
+        "country":  "Australia",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  23,
+        "name":  "Rajat Patidar",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  24,
+        "name":  "Sai Sudharsan",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  25,
+        "name":  "Tilak Varma",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  26,
+        "name":  "Rinku Singh",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  27,
+        "name":  "Aiden Markram",
+        "role":  "Batter",
+        "country":  "South Africa",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  28,
+        "name":  "David Miller",
+        "role":  "Batter",
+        "country":  "South Africa",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  29,
+        "name":  "Tim David",
+        "role":  "Batter",
+        "country":  "Australia",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  30,
+        "name":  "Shimron Hetmyer",
+        "role":  "Batter",
+        "country":  "West Indies",
+        "team26":  "RR",
+        "team27":  "SRH",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  31,
+        "name":  "Devdutt Padikkal",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  32,
+        "name":  "Pathum Nissanka",
+        "role":  "Batter",
+        "country":  "Sri Lanka",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  33,
+        "name":  "Dewald Brevis",
+        "role":  "Batter",
+        "country":  "South Africa",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  34,
+        "name":  "Rovman Powell",
+        "role":  "Batter",
+        "country":  "West Indies",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  35,
+        "name":  "Ajinkya Rahane",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  36,
+        "name":  "Karun Nair",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  37,
+        "name":  "Axar Patel",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  38,
+        "name":  "Sunil Narine",
+        "role":  "All-rounder",
+        "country":  "West Indies",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  39,
+        "name":  "Andre Russell",
+        "role":  "All-rounder",
+        "country":  "West Indies",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  40,
+        "name":  "Abhishek Sharma",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  41,
+        "name":  "Shivam Dube",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  42,
+        "name":  "Liam Livingstone",
+        "role":  "All-rounder",
+        "country":  "England",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  43,
+        "name":  "Marcus Stoinis",
+        "role":  "All-rounder",
+        "country":  "Australia",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  44,
+        "name":  "Marco Jansen",
+        "role":  "All-rounder",
+        "country":  "South Africa",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  45,
+        "name":  "Venkatesh Iyer",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  46,
+        "name":  "Nitish Kumar Reddy",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  47,
+        "name":  "Mitchell Marsh",
+        "role":  "All-rounder",
+        "country":  "Australia",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  48,
+        "name":  "Washington Sundar",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  49,
+        "name":  "Krunal Pandya",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  50,
+        "name":  "Sam Curran",
+        "role":  "All-rounder",
+        "country":  "England",
+        "team26":  "RR",
+        "team27":  "LSG",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  51,
+        "name":  "Will Jacks",
+        "role":  "All-rounder",
+        "country":  "England",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  52,
+        "name":  "Mitchell Santner",
+        "role":  "All-rounder",
+        "country":  "New Zealand",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  53,
+        "name":  "Wanindu Hasaranga",
+        "role":  "All-rounder",
+        "country":  "Sri Lanka",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  54,
+        "name":  "Riyan Parag",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  55,
+        "name":  "Nicholas Pooran",
+        "role":  "WK-Batter",
+        "country":  "West Indies",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  56,
+        "name":  "Phil Salt",
+        "role":  "WK-Batter",
+        "country":  "England",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  57,
+        "name":  "Ishan Kishan",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  58,
+        "name":  "MS Dhoni",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  59,
+        "name":  "Dhruv Jurel",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  60,
+        "name":  "Jitesh Sharma",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  61,
+        "name":  "Quinton de Kock",
+        "role":  "WK-Batter",
+        "country":  "South Africa",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  62,
+        "name":  "Ryan Rickelton",
+        "role":  "WK-Batter",
+        "country":  "South Africa",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  63,
+        "name":  "Tristan Stubbs",
+        "role":  "WK-Batter",
+        "country":  "South Africa",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  64,
+        "name":  "Josh Inglis",
+        "role":  "WK-Batter",
+        "country":  "Australia",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  65,
+        "name":  "Finn Allen",
+        "role":  "WK-Batter",
+        "country":  "New Zealand",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  66,
+        "name":  "Ben Duckett",
+        "role":  "WK-Batter",
+        "country":  "England",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  67,
+        "name":  "Tom Banton",
+        "role":  "WK-Batter",
+        "country":  "England",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  68,
+        "name":  "Tim Seifert",
+        "role":  "WK-Batter",
+        "country":  "New Zealand",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  69,
+        "name":  "Jordan Cox",
+        "role":  "WK-Batter",
+        "country":  "England",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  70,
+        "name":  "Josh Hazlewood",
+        "role":  "Bowler (pace)",
+        "country":  "Australia",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  71,
+        "name":  "Kagiso Rabada",
+        "role":  "Bowler (pace)",
+        "country":  "South Africa",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  72,
+        "name":  "Mohammed Siraj",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  73,
+        "name":  "Trent Boult",
+        "role":  "Bowler (pace)",
+        "country":  "New Zealand",
+        "team26":  "MI",
+        "team27":  "PBKS",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  74,
+        "name":  "Matheesha Pathirana",
+        "role":  "Bowler (pace)",
+        "country":  "Sri Lanka",
+        "team26":  "KKR",
+        "team27":  "MI",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  75,
+        "name":  "Harshit Rana",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  76,
+        "name":  "Mohammed Shami",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  "RR",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  77,
+        "name":  "Bhuvneshwar Kumar",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  78,
+        "name":  "Prasidh Krishna",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  79,
+        "name":  "T Natarajan",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  "SRH",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  80,
+        "name":  "Khaleel Ahmed",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  "SRH",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  81,
+        "name":  "Deepak Chahar",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  "LSG",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  82,
+        "name":  "Avesh Khan",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  "CSK",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  83,
+        "name":  "Lockie Ferguson",
+        "role":  "Bowler (pace)",
+        "country":  "New Zealand",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  84,
+        "name":  "Matt Henry",
+        "role":  "Bowler (pace)",
+        "country":  "New Zealand",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  85,
+        "name":  "Mustafizur Rahman",
+        "role":  "Bowler (pace)",
+        "country":  "Bangladesh",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  86,
+        "name":  "Jofra Archer",
+        "role":  "Bowler (pace)",
+        "country":  "England",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  87,
+        "name":  "Mayank Yadav",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  88,
+        "name":  "Varun Chakaravarthy",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  89,
+        "name":  "Yuzvendra Chahal",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  90,
+        "name":  "Noor Ahmad",
+        "role":  "Bowler (spin)",
+        "country":  "Afghanistan",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  91,
+        "name":  "Ravi Bishnoi",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  92,
+        "name":  "Sai Kishore",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  93,
+        "name":  "Rahul Chahar",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  94,
+        "name":  "Akeal Hosein",
+        "role":  "Bowler (spin)",
+        "country":  "West Indies",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  95,
+        "name":  "AM Ghazanfar",
+        "role":  "Bowler (spin)",
+        "country":  "Afghanistan",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  96,
+        "name":  "Maheesh Theekshana",
+        "role":  "Bowler (spin)",
+        "country":  "Sri Lanka",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  97,
+        "name":  "Adam Zampa",
+        "role":  "Bowler (spin)",
+        "country":  "Australia",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  98,
+        "name":  "Mayank Markande",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  99,
+        "name":  "Shreyas Gopal",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  100,
+        "name":  "M Siddharth",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  101,
+        "name":  "Pravin Dubey",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  102,
+        "name":  "Jayant Yadav",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  103,
+        "name":  "Nitish Rana",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  "CSK",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  104,
+        "name":  "Prithvi Shaw",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  105,
+        "name":  "Sarfaraz Khan",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  106,
+        "name":  "Manish Pandey",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  107,
+        "name":  "Rahul Tripathi",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  108,
+        "name":  "Shahrukh Khan",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  "RCB",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  109,
+        "name":  "Nehal Wadhera",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  "KKR",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  110,
+        "name":  "Ayush Badoni",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  111,
+        "name":  "Abdul Samad",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  112,
+        "name":  "Angkrish Raghuvanshi",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  113,
+        "name":  "Ashutosh Sharma",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  114,
+        "name":  "Shashank Singh",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  115,
+        "name":  "Matthew Breetzke",
+        "role":  "Batter",
+        "country":  "South Africa",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  116,
+        "name":  "Sherfane Rutherford",
+        "role":  "Batter",
+        "country":  "West Indies",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  117,
+        "name":  "Lhuan-dre Pretorius",
+        "role":  "Batter",
+        "country":  "South Africa",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  118,
+        "name":  "Faf du Plessis",
+        "role":  "Batter",
+        "country":  "South Africa",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  119,
+        "name":  "Devon Conway",
+        "role":  "Batter",
+        "country":  "New Zealand",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  120,
+        "name":  "Jake Fraser-McGurk",
+        "role":  "Batter",
+        "country":  "Australia",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  121,
+        "name":  "Harshal Patel",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  "GT",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  122,
+        "name":  "Shardul Thakur",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  123,
+        "name":  "Rachin Ravindra",
+        "role":  "All-rounder",
+        "country":  "New Zealand",
+        "team26":  "KKR",
+        "team27":  "SRH",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  124,
+        "name":  "Glenn Phillips",
+        "role":  "All-rounder",
+        "country":  "New Zealand",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  125,
+        "name":  "Azmatullah Omarzai",
+        "role":  "All-rounder",
+        "country":  "Afghanistan",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  126,
+        "name":  "Romario Shepherd",
+        "role":  "All-rounder",
+        "country":  "West Indies",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  127,
+        "name":  "Jacob Bethell",
+        "role":  "All-rounder",
+        "country":  "England",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "withdrawn_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  128,
+        "name":  "Brydon Carse",
+        "role":  "All-rounder",
+        "country":  "England",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  129,
+        "name":  "Kamindu Mendis",
+        "role":  "All-rounder",
+        "country":  "Sri Lanka",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  130,
+        "name":  "Jack Edwards",
+        "role":  "All-rounder",
+        "country":  "Australia",
+        "team26":  "CSK",
+        "team27":  "CSK",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  131,
+        "name":  "Matt Short",
+        "role":  "All-rounder",
+        "country":  "Australia",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  132,
+        "name":  "Jamie Overton",
+        "role":  "All-rounder",
+        "country":  "England",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  133,
+        "name":  "Corbin Bosch",
+        "role":  "All-rounder",
+        "country":  "South Africa",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  134,
+        "name":  "Donovan Ferreira",
+        "role":  "All-rounder",
+        "country":  "South Africa",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  135,
+        "name":  "Shahbaz Ahmed",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  136,
+        "name":  "Rahul Tewatia",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  137,
+        "name":  "Jason Holder",
+        "role":  "All-rounder",
+        "country":  "West Indies",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  138,
+        "name":  "Mitchell Owen",
+        "role":  "All-rounder",
+        "country":  "Australia",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  139,
+        "name":  "Akash Deep",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  "PBKS",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  140,
+        "name":  "Mukesh Kumar",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  141,
+        "name":  "Umran Malik",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  142,
+        "name":  "Tushar Deshpande",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  "CSK",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  143,
+        "name":  "Sandeep Sharma",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  144,
+        "name":  "Ishant Sharma",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  145,
+        "name":  "Nathan Ellis",
+        "role":  "Bowler (pace)",
+        "country":  "Australia",
+        "team26":  "CSK",
+        "team27":  "SRH",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  146,
+        "name":  "Xavier Bartlett",
+        "role":  "Bowler (pace)",
+        "country":  "Australia",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  147,
+        "name":  "Ben Dwarshuis",
+        "role":  "Bowler (pace)",
+        "country":  "Australia",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  148,
+        "name":  "Nuwan Thushara",
+        "role":  "Bowler (pace)",
+        "country":  "Sri Lanka",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  149,
+        "name":  "Jacob Duffy",
+        "role":  "Bowler (pace)",
+        "country":  "New Zealand",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  150,
+        "name":  "Kyle Jamieson",
+        "role":  "Bowler (pace)",
+        "country":  "New Zealand",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  151,
+        "name":  "Nandre Burger",
+        "role":  "Bowler (pace)",
+        "country":  "South Africa",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  152,
+        "name":  "Kwena Maphaka",
+        "role":  "Bowler (pace)",
+        "country":  "South Africa",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  153,
+        "name":  "Adam Milne",
+        "role":  "Bowler (pace)",
+        "country":  "New Zealand",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  154,
+        "name":  "Luke Wood",
+        "role":  "Bowler (pace)",
+        "country":  "England",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  155,
+        "name":  "Eshan Malinga",
+        "role":  "Bowler (pace)",
+        "country":  "Sri Lanka",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  156,
+        "name":  "Anrich Nortje",
+        "role":  "Bowler (pace)",
+        "country":  "South Africa",
+        "team26":  "LSG",
+        "team27":  "GT",
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  157,
+        "name":  "Prabhsimran Singh",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  158,
+        "name":  "Abishek Porel",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  159,
+        "name":  "Vaibhav Sooryavanshi",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  160,
+        "name":  "Ayush Mhatre",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  161,
+        "name":  "Priyansh Arya",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  162,
+        "name":  "Sameer Rizvi",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  163,
+        "name":  "Aniket Verma",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  164,
+        "name":  "Urvil Patel",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  165,
+        "name":  "Kartik Sharma",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  166,
+        "name":  "Robin Minz",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  167,
+        "name":  "Kumar Kushagra",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  168,
+        "name":  "Anuj Rawat",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  169,
+        "name":  "Vishnu Vinod",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  170,
+        "name":  "Salil Arora",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  171,
+        "name":  "Ravichandran Smaran",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  172,
+        "name":  "Danish Malewar",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  173,
+        "name":  "Shubham Dubey",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  174,
+        "name":  "Himmat Singh",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  175,
+        "name":  "Akshat Raghuwanshi",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  176,
+        "name":  "Harnoor Singh",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  177,
+        "name":  "Pyla Avinash",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  178,
+        "name":  "Sahil Parakh",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  179,
+        "name":  "Aman Rao",
+        "role":  "Batter",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  180,
+        "name":  "Ravi Singh",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  181,
+        "name":  "Naman Dhir",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  182,
+        "name":  "Harpreet Brar",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  183,
+        "name":  "Vipraj Nigam",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  184,
+        "name":  "Prashant Veer",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  185,
+        "name":  "Suryansh Shedge",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  "GT",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  186,
+        "name":  "Musheer Khan",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  187,
+        "name":  "Raj Angad Bawa",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  188,
+        "name":  "Atharva Ankolekar",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  189,
+        "name":  "Arshad Khan",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  190,
+        "name":  "Arshin Kulkarni",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  191,
+        "name":  "Swapnil Singh",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  192,
+        "name":  "Ramakrishna Ghosh",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  193,
+        "name":  "Aman Khan",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  194,
+        "name":  "Harsh Dubey",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  195,
+        "name":  "Shivang Kumar",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  196,
+        "name":  "Krains Fuletra",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  197,
+        "name":  "Auqib Nabi",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  198,
+        "name":  "Madhav Tiwari",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  199,
+        "name":  "Ajay Mandal",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  200,
+        "name":  "Daksh Kamra",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  201,
+        "name":  "Sarthak Ranjan",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  202,
+        "name":  "Satvik Deswal",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  203,
+        "name":  "Kanishk Chouhan",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  204,
+        "name":  "Vihaan Malhotra",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  205,
+        "name":  "Yash Dayal",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  206,
+        "name":  "Vaibhav Arora",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  207,
+        "name":  "Anshul Kamboj",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  208,
+        "name":  "Rasikh Dar Salam",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  209,
+        "name":  "Vyshak Vijaykumar",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  210,
+        "name":  "Yash Thakur",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  211,
+        "name":  "Mohsin Khan",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  212,
+        "name":  "Kartik Tyagi",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  213,
+        "name":  "Mukesh Choudhary",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  214,
+        "name":  "Gurjapneet Singh",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  215,
+        "name":  "Ashwani Kumar",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  216,
+        "name":  "Gurnoor Singh Brar",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  217,
+        "name":  "Ashok Sharma",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  218,
+        "name":  "Prithvi Raj Yarra",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "GT",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  219,
+        "name":  "Akash Singh",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  220,
+        "name":  "Prince Yadav",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  221,
+        "name":  "Naman Tiwari",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  222,
+        "name":  "Arjun Tendulkar",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  223,
+        "name":  "Yudhvir Singh",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  224,
+        "name":  "Sushant Mishra",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  225,
+        "name":  "Brijesh Sharma",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  226,
+        "name":  "Abhinandan Singh",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  227,
+        "name":  "Mangesh Yadav",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  228,
+        "name":  "Praful Hinge",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  229,
+        "name":  "Suyash Sharma",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  230,
+        "name":  "Digvesh Rathi",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  231,
+        "name":  "Zeeshan Ansari",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  "DC",
+        "pool_tag":  "retained_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  232,
+        "name":  "Vignesh Puthur",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  233,
+        "name":  "Prashant Solanki",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  234,
+        "name":  "Vicky Ostwal",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "RCB",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  235,
+        "name":  "Vishal Nishad",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  236,
+        "name":  "Amit Kumar",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "SRH",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  237,
+        "name":  "Raghu Sharma",
+        "role":  "Bowler (spin)",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  238,
+        "name":  "Mayank Rawat",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "MI",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  239,
+        "name":  "T Vijay",
+        "role":  "All-rounder",
+        "country":  "India",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  240,
+        "name":  "Cooper Connolly",
+        "role":  "All-rounder",
+        "country":  "Australia",
+        "team26":  "PBKS",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  241,
+        "name":  "Zak Foulkes",
+        "role":  "All-rounder",
+        "country":  "New Zealand",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  242,
+        "name":  "Spencer Johnson",
+        "role":  "Bowler (pace)",
+        "country":  "Australia",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  243,
+        "name":  "Dushmantha Chameera",
+        "role":  "Bowler (pace)",
+        "country":  "Sri Lanka",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  244,
+        "name":  "Lungi Ngidi",
+        "role":  "Bowler (pace)",
+        "country":  "South Africa",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  245,
+        "name":  "Rehan Ahmed",
+        "role":  "Bowler (spin)",
+        "country":  "England",
+        "team26":  "DC",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  246,
+        "name":  "Dasun Shanaka",
+        "role":  "All-rounder",
+        "country":  "Sri Lanka",
+        "team26":  "RR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  247,
+        "name":  "Tejasvi Dahiya",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "KKR",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  248,
+        "name":  "Dian Forrester",
+        "role":  "All-rounder",
+        "country":  "South Africa",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  249,
+        "name":  "Akash Madhwal",
+        "role":  "Bowler (pace)",
+        "country":  "India",
+        "team26":  "CSK",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    },
+    {
+        "id":  250,
+        "name":  "Mukul Choudhary",
+        "role":  "WK-Batter",
+        "country":  "India",
+        "team26":  "LSG",
+        "team27":  null,
+        "pool_tag":  "auction_2027",
+        "photo_url":  null
+    }
+]
