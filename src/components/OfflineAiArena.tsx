@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
     ArrowLeft,
     Bot,
+    ChevronDown,
+    ChevronUp,
     Clock,
     FastForward,
     Flame,
     Gavel,
+    History,
     List,
     Pause,
     Plane,
@@ -14,10 +18,14 @@ import {
     SkipForward,
     Trophy,
     Users,
+    Volume2,
+    VolumeX,
     WifiOff,
+    X,
     XCircle,
 } from 'lucide-react';
 import { audio } from '../lib/audio';
+import { haptics } from '../lib/haptics';
 import {
     auditSquad,
     evaluateFranchiseBid,
@@ -56,6 +64,11 @@ import {
     type PoolTrackerTab,
 } from './AuctionPoolDrawer';
 import { PostAuctionHub, type PostAuctionTab } from './PostAuctionHub';
+import {
+    LiveReactionsOverlay,
+    ReactionBar,
+    useLiveReactions,
+} from './LiveReactionsOverlay';
 
 interface OfflineSold {
     pid: number | string;
@@ -208,6 +221,8 @@ function computeRatings(player: Player): { ovr: number; bat: number; bowl: numbe
 
 export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const playersMap = useAuctionStore((s) => s.playersMap);
+    const soundOn = useAuctionStore((s) => s.soundOn);
+    const toggleSound = useAuctionStore((s) => s.toggleSound);
 
     const [myTeam, setMyTeam] = useState<TeamCode>('CSK');
     const [teamCount, setTeamCount] = useState<3 | 10>(10);
@@ -231,11 +246,13 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const [sold, setSold] = useState<OfflineSold[]>([]);
     const [bidTape, setBidTape] = useState<BidTapeItem[]>([]);
 
-    // Proxy Auto-Bid & Accelerated Unsold Round State
+    // Collapsible Proxy Auto-Bid & Mobile Sheet State
     const [proxyOn, setProxyOn] = useState(false);
     const [proxyCap, setProxyCap] = useState(0);
     const [proxyInput, setProxyInput] = useState('');
+    const [proxyExpanded, setProxyExpanded] = useState(false);
     const [proxyNotice, setProxyNotice] = useState<string | null>(null);
+    const [mobileSheet, setMobileSheet] = useState<'none' | 'teams' | 'history'>('none');
     const [selectedUnsoldIds, setSelectedUnsoldIds] = useState<string[]>([]);
 
     const [banner, setBanner] = useState<{
@@ -265,8 +282,11 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         mode: 'overview' | 'squad';
     }>({ open: false, team: null, mode: 'overview' });
 
+    const { reactions, sendReaction, pushLocalReaction } = useLiveReactions(null, myTeam);
+
     const finalizingLotRef = useRef(false);
     const nextLotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastUrgentSecRef = useRef<number | null>(null);
 
     const clearNextLotTimer = useCallback(() => {
         if (nextLotTimerRef.current) {
@@ -276,6 +296,14 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     }, []);
 
     useEffect(() => () => clearNextLotTimer(), [clearNextLotTimer]);
+
+    const handleToggleSound = () => {
+        haptics.tap();
+        const nextMuted = soundOn;
+        (audio as any).muted = nextMuted;
+        (audio as any).enabled = !nextMuted;
+        toggleSound();
+    };
 
     // Auto-save clean auction state after every lot
     useEffect(() => {
@@ -360,7 +388,9 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setUserPassed(false);
         setProxyOn(false);
         setProxyCap(0);
+        setProxyExpanded(false);
         setProxyNotice(null);
+        setMobileSheet('none');
         setSelectedUnsoldIds([]);
         setPoolDrawer({ open: false, tab: 'upcoming' });
         setFinaleHub({ open: false, tab: 'pitch' });
@@ -393,7 +423,9 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         setUserPassed(false);
         setProxyOn(false);
         setProxyCap(0);
+        setProxyExpanded(false);
         setProxyNotice(null);
+        setMobileSheet('none');
         setPoolDrawer({ open: false, tab: 'upcoming' });
         setFinaleHub({ open: false, tab: 'pitch' });
         setFranchiseModal({ open: false, team: null, mode: 'overview' });
@@ -416,7 +448,9 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     useEffect(() => {
         setProxyOn(false);
         setProxyCap(0);
+        setProxyExpanded(false);
         setProxyNotice(null);
+        lastUrgentSecRef.current = null;
         if (currentPlayer) {
             const base = resolveBasePriceCr(currentPlayer);
             setProxyInput(Math.max(base + 2, 4).toFixed(2));
@@ -440,7 +474,11 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 : undefined;
 
             if (winningTeam) {
-                audio.sold();
+                if (useAuctionStore.getState().soundOn) audio.sold();
+                haptics.sold();
+                if (finalBid >= 14) {
+                    pushLocalReaction('💰', winningTeam);
+                }
                 setPurses((ps) => ({
                     ...ps,
                     [winningTeam]: Math.max(0, Number((ps[winningTeam] - finalBid).toFixed(2))),
@@ -455,7 +493,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     nextSetLabel,
                 });
             } else {
-                audio.unsold();
+                if (useAuctionStore.getState().soundOn) audio.unsold();
+                haptics.unsold();
                 setBanner({
                     kind: 'unsold',
                     player: playerObj,
@@ -480,7 +519,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 finalizingLotRef.current = false;
             }, 1250);
         },
-        [clearNextLotTimer, pool, timerSec]
+        [clearNextLotTimer, pool, timerSec, pushLocalReaction]
     );
 
     useEffect(() => {
@@ -491,12 +530,23 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         return () => clearInterval(timer);
     }, [started, paused, currentPlayer, banner]);
 
+    // Urgent tick haptic & countdown beep
     useEffect(() => {
         if (!started || paused || !currentPlayer || banner) return;
+        const sec = Math.ceil(timeLeft);
+        if (timeLeft > 0 && timeLeft <= 2.5) {
+            if (lastUrgentSecRef.current !== sec) {
+                lastUrgentSecRef.current = sec;
+                if (soundOn) audio.tick(sec);
+                haptics.urgent();
+            }
+        } else {
+            lastUrgentSecRef.current = null;
+        }
         if (timeLeft <= 0 && !finalizingLotRef.current) {
             finalizeCurrentLot(bidder, curBid, currentPlayer, index);
         }
-    }, [started, paused, currentPlayer, banner, timeLeft, bidder, curBid, index, finalizeCurrentLot]);
+    }, [started, paused, currentPlayer, banner, timeLeft, bidder, curBid, index, soundOn, finalizeCurrentLot]);
 
     // Autonomous AI Bidding Engine
     useEffect(() => {
@@ -554,7 +604,12 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             const topTwo = candidates.slice(0, 2);
             const chosen = topTwo[secureRandomIndex(topTwo.length)];
 
-            audio.bid();
+            if (useAuctionStore.getState().soundOn) audio.bid();
+            if (bidder === myTeam) haptics.outbid();
+            if (chosen.nextBid >= 15 && Math.random() < 0.35) {
+                pushLocalReaction('🔥', chosen.bot);
+            }
+
             setCurBid(chosen.nextBid);
             setBidder(chosen.bot);
             setBidTape((prev) => [
@@ -581,6 +636,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         timerSec,
         userPassed,
         finalizeCurrentLot,
+        pushLocalReaction,
     ]);
 
     const franchiseOverviewList = useMemo<FranchiseOverviewData[]>(() => {
@@ -635,7 +691,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
 
             if (purses[myTeam] < nb) return;
 
-            audio.bid();
+            if (useAuctionStore.getState().soundOn) audio.bid();
+            haptics.bid();
             setCurBid(nb);
             setBidder(myTeam);
             setBidTape((prev) => [
@@ -711,6 +768,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             return;
         }
         audio.click();
+        haptics.tap();
         setProxyOn(false);
         setUserPassed(true);
     }, [currentPlayer, paused, banner, bidder, myTeam, userPassed]);
@@ -721,7 +779,11 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         const onKeyDown = (e: KeyboardEvent) => {
             const tag = (e.target as HTMLElement | null)?.tagName;
             if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-            const modalBlocking = franchiseModal.open || poolDrawer.open || finaleHub.open;
+            const modalBlocking =
+                franchiseModal.open ||
+                poolDrawer.open ||
+                finaleHub.open ||
+                mobileSheet !== 'none';
 
             if (e.code === 'Space' && !modalBlocking) {
                 e.preventDefault();
@@ -746,15 +808,17 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         franchiseModal.open,
         poolDrawer.open,
         finaleHub.open,
+        mobileSheet,
         placeUserBid,
         handlePassLot,
         myTeam,
     ]);
 
-    // Smart AI-mode Skip Lot: simulates fair market AI bidding & awards to winning AI team (or Unsold)
+    // Smart AI-mode Skip Lot
     const handleInstantSkip = () => {
         if (!currentPlayer || banner || finalizingLotRef.current) return;
         audio.click();
+        haptics.tap();
         setProxyOn(false);
 
         const aiTeams = activeTeams.filter((t) => t !== myTeam);
@@ -800,12 +864,13 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         finalizeCurrentLot(resolved.winner, resolved.finalPrice, currentPlayer, index);
     };
 
-    // Smart AI-mode Skip Set: AI franchises draft needed players in the set within their ₹120 Cr purse
+    // Smart AI-mode Skip Set
     const handleSkipSet = () => {
         if (!currentPlayer || banner || finalizingLotRef.current) return;
         clearNextLotTimer();
         finalizingLotRef.current = true;
         audio.click();
+        haptics.tap();
         setProxyOn(false);
 
         const curSetNum = resolveSetNumber(currentPlayer);
@@ -857,7 +922,8 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         });
 
         if (sim.sales.length > 0) {
-            audio.sold();
+            if (useAuctionStore.getState().soundOn) audio.sold();
+            haptics.sold();
             setSold((prev) => [
                 ...prev,
                 ...sim.sales.map((s) => ({ pid: s.player.id, team: s.team, price: s.price })),
@@ -870,7 +936,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                 return next;
             });
         } else {
-            audio.unsold();
+            if (useAuctionStore.getState().soundOn) audio.unsold();
         }
 
         const nextSetPlayer = pool[nextIdx] ?? null;
@@ -917,7 +983,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
         return out.sort((a, b) => Number(b.rating ?? 78) - Number(a.rating ?? 78));
     }, [pool, sold]);
 
-    // Deduplicated Live Pool Tracker entries (handles Accelerated Unsold Rounds cleanly)
+    // Deduplicated Live Pool Tracker entries
     const offlinePoolEntries = useMemo<PoolTrackerEntry[]>(() => {
         const soldMap = new Map<string, OfflineSold>();
         for (const s of sold) soldMap.set(String(s.pid), s);
@@ -1242,23 +1308,38 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
     const ratings = currentPlayer ? computeRatings(currentPlayer) : { ovr: 82, bat: 82, bowl: 45 };
 
     return (
-        <div className="mx-auto max-w-6xl space-y-2.5 px-2 py-3 pb-36 sm:px-4">
-            {/* TOP MASTHEAD */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                    <span className="font-broadcast text-3xl leading-none font-bold italic text-white">
+        <div className="mx-auto max-w-6xl space-y-2 px-2 py-2 pb-40 sm:space-y-2.5 sm:px-4 sm:py-3 sm:pb-36">
+            {/* LIVE FLOATING REACTIONS LAYER */}
+            <LiveReactionsOverlay reactions={reactions} />
+
+            {/* COMPACT TOP MASTHEAD */}
+            <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                    <span className="font-broadcast text-2xl leading-none font-bold italic text-white sm:text-3xl">
                         IPL
                     </span>
-                    <span className="ipl-skew-both bg-[#00b8ff] px-2.5 py-0.5 font-mono text-[10px] font-black text-[#041024]">
-                        AUCTION
+                    <span className="ipl-skew-both bg-[#00b8ff] px-2 py-0.5 font-mono text-[9px] font-black text-[#041024] sm:px-2.5 sm:text-[10px]">
+                        AI ARENA
                     </span>
                     <button
                         type="button"
                         onClick={handleExit}
-                        className="hud-btn-secondary ml-1 inline-flex items-center gap-1 px-2.5 py-1 text-[10px]"
+                        className="hud-btn-secondary inline-flex items-center gap-1 px-2 py-1 text-[10px]"
                     >
                         <ArrowLeft className="h-3 w-3" />
-                        HOME
+                        <span className="hidden sm:inline">HOME</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleToggleSound}
+                        title={soundOn ? 'Mute sound effects' : 'Enable sound effects'}
+                        className="hud-btn-secondary inline-flex items-center justify-center p-1.5 text-slate-200"
+                    >
+                        {soundOn ? (
+                            <Volume2 className="h-3.5 w-3.5 text-[#00b8ff]" />
+                        ) : (
+                            <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                        )}
                     </button>
                 </div>
 
@@ -1267,58 +1348,53 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     onClick={() =>
                         setFranchiseModal({ open: true, team: myTeam, mode: 'overview' })
                     }
-                    className="ipl-skew-left flex items-center gap-2.5 border border-[#00b8ff]/55 bg-[#081d45]/95 pr-3 pl-4 py-1 text-left transition hover:border-[#f5c542]"
+                    className="ipl-skew-left flex items-center gap-2 border border-[#00b8ff]/55 bg-[#081d45]/95 pr-2.5 pl-3.5 py-1 text-left transition hover:border-[#f5c542]"
                 >
-                    <TeamShield team={myTeam} size="sm" />
+                    <TeamShield team={myTeam} size="xs" />
                     <div>
-                        <div className="font-mono text-[9px] font-bold text-[#f5c542] uppercase">
-                            Your Franchise
+                        <div className="font-mono text-[8px] font-bold text-[#f5c542] uppercase sm:text-[9px]">
+                            {myTeam} · {formatCr(purses[myTeam])}
                         </div>
-                        <div className="text-xs leading-tight font-extrabold text-white">
+                        <div className="hidden text-xs leading-tight font-extrabold text-white sm:block">
                             {TEAM_NAMES[myTeam]}
                         </div>
                     </div>
-                    <span className="ml-1 h-6 w-1.5 bg-[#f5c542]" />
+                    <span className="ml-0.5 h-5 w-1 bg-[#f5c542]" />
                 </button>
             </div>
 
-            {/* SUB-HEADER TELEMETRY STRIP */}
-            <div className="ipl-panel flex flex-wrap items-center justify-between gap-2 overflow-hidden pr-3 text-[11px]">
-                <div className="flex flex-wrap items-center gap-3">
-                    <span className="ipl-skew-right bg-[#00b8ff] px-3.5 py-1.5 font-mono text-[11px] font-black tracking-wider text-[#041024] uppercase">
-                        ROUND {roundNo} —{' '}
-                        {(currentPlayer?.set_name || `SET ${currentSetNum}`).toUpperCase()}
+            {/* SUB-HEADER TELEMETRY STRIP (SINGLE-LINE ON MOBILE) */}
+            <div className="ipl-panel flex items-center justify-between gap-2 overflow-hidden pr-2.5 text-[10px] sm:pr-3 sm:text-[11px]">
+                <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+                    <span className="ipl-skew-right shrink-0 bg-[#00b8ff] px-2.5 py-1 font-mono text-[10px] font-black tracking-wider text-[#041024] uppercase sm:px-3.5 sm:py-1.5 sm:text-[11px]">
+                        R{roundNo} · {(currentPlayer?.set_name || `SET ${currentSetNum}`).toUpperCase()}
                     </span>
-                    <span className="font-mono font-bold text-slate-200">
-                        Set {currentSetNum} of {totalSets}
+                    <span className="truncate font-mono font-bold text-slate-200">
+                        S{currentSetNum}/{totalSets} · Lot {Math.min(index + 1, pool.length)}/
+                        {pool.length}
                     </span>
-                    <span className="hidden text-white/25 sm:inline">|</span>
-                    <span className="font-mono tabular-nums font-bold text-slate-200">
-                        Lot {Math.min(index + 1, pool.length)} of {pool.length}
-                    </span>
-                    <span className="hidden text-white/25 sm:inline">|</span>
                     <span className="hidden font-mono tabular-nums text-slate-300 md:inline">
-                        {remainingTotal} Remaining ({remainingInCurrentSet} in set)
+                        ({remainingTotal} left · {remainingInCurrentSet} in set)
                     </span>
                 </div>
-                <span className="font-mono text-[11px] font-black tracking-widest text-[#f5c542] uppercase">
-                    {paused ? 'PAUSED' : currentPlayer ? 'ON THE BLOCK' : 'COMPLETE'}
+                <span className="shrink-0 font-mono text-[10px] font-black tracking-widest text-[#f5c542] uppercase sm:text-[11px]">
+                    {paused ? 'PAUSED' : currentPlayer ? 'ON BLOCK' : 'DONE'}
                 </span>
             </div>
 
-            {/* POOL TRACKER & AUCTIONEER TACTICAL CONTROL BAR */}
-            <div className="ipl-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[10px]">
-                <div className="flex flex-wrap items-center gap-1.5">
+            {/* HORIZONTAL NO-WRAP TACTICAL CONTROL BAR */}
+            <div className="ipl-panel flex items-center justify-between gap-2 overflow-x-auto no-scrollbar px-2.5 py-1.5 font-mono text-[10px]">
+                <div className="flex shrink-0 items-center gap-1.5">
                     <button
                         type="button"
                         onClick={() => {
                             audio.click();
                             setPoolDrawer({ open: true, tab: 'upcoming' });
                         }}
-                        className="hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] text-[#00b8ff]"
+                        className="hud-btn-secondary inline-flex items-center gap-1 px-2 py-1.5 text-[10px] text-[#00b8ff]"
                     >
-                        <List className="h-3.5 w-3.5" />
-                        UPCOMING ({offlineUpcomingCount})
+                        <List className="h-3 w-3" />
+                        UP ({offlineUpcomingCount})
                     </button>
                     <button
                         type="button"
@@ -1326,7 +1402,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             audio.click();
                             setPoolDrawer({ open: true, tab: 'sold' });
                         }}
-                        className="hud-btn-secondary inline-flex items-center gap-1 border-emerald-400/40 px-2.5 py-1.5 text-[10px] text-emerald-300"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-emerald-400/40 px-2 py-1.5 text-[10px] text-emerald-300"
                     >
                         SOLD ({offlineSoldCount})
                     </button>
@@ -1336,19 +1412,9 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             audio.click();
                             setPoolDrawer({ open: true, tab: 'unsold' });
                         }}
-                        className="hud-btn-secondary inline-flex items-center gap-1 border-rose-400/40 px-2.5 py-1.5 text-[10px] text-rose-300"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-rose-400/40 px-2 py-1.5 text-[10px] text-rose-300"
                     >
                         UNSOLD ({offlineUnsoldCount})
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() =>
-                            setFranchiseModal({ open: true, team: myTeam, mode: 'overview' })
-                        }
-                        className="hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px]"
-                    >
-                        <Users className="h-3.5 w-3.5 text-[#f5c542]" />
-                        FRANCHISES
                     </button>
                     <button
                         type="button"
@@ -1357,14 +1423,14 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             setFinaleHub({ open: true, tab: 'pitch' });
                         }}
                         title="Open Pitch Playing XI Builder, PNG Poster, Auction Awards & Playoff Simulator"
-                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/50 px-2.5 py-1.5 text-[10px] text-[#f5c542]"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/50 px-2 py-1.5 text-[10px] text-[#f5c542]"
                     >
-                        <Trophy className="h-3.5 w-3.5" />
+                        <Trophy className="h-3 w-3" />
                         XI &amp; PLAYOFFS
                     </button>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                     <button
                         type="button"
                         disabled={!currentPlayer}
@@ -1372,7 +1438,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             audio.click();
                             setPaused((p) => !p);
                         }}
-                        className="hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px]"
+                        className="hud-btn-secondary inline-flex items-center gap-1 px-2 py-1.5 text-[10px]"
                     >
                         {paused ? (
                             <Play className="h-3 w-3 text-emerald-400" />
@@ -1387,10 +1453,10 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         disabled={!currentPlayer || Boolean(banner)}
                         onClick={handleInstantSkip}
                         title="Skip player — AI teams automatically bid and sign at real market value"
-                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#00b8ff]/50 px-2.5 py-1.5 text-[10px] text-[#00b8ff]"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#00b8ff]/50 px-2 py-1.5 text-[10px] text-[#00b8ff]"
                     >
                         <SkipForward className="h-3 w-3" />
-                        AI SKIP LOT
+                        AI SKIP
                     </button>
 
                     <button
@@ -1398,10 +1464,10 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         disabled={!currentPlayer || Boolean(banner)}
                         onClick={handleSkipSet}
                         title="Skip set — AI teams automatically draft needed players within their ₹120 Cr budget"
-                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/55 px-2.5 py-1.5 text-[10px] text-[#f5c542]"
+                        className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/55 px-2 py-1.5 text-[10px] text-[#f5c542]"
                     >
                         <FastForward className="h-3 w-3" />
-                        AI SKIP SET
+                        AI SET
                     </button>
 
                     <button
@@ -1416,9 +1482,9 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
             </div>
 
             {/* MAIN TWO-COLUMN FLOOR */}
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+            <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-12 lg:gap-3">
                 {/* LEFT STAGE (8 COLS) */}
-                <div className="space-y-3 lg:col-span-8">
+                <div className="space-y-2.5 lg:col-span-8 lg:space-y-3">
                     {!currentPlayer ? (
                         <div className="space-y-3">
                             <div className="ipl-panel-accent space-y-4 p-8 text-center">
@@ -1579,7 +1645,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         </div>
                     ) : banner ? (
                         <div
-                            className="ipl-panel-accent stamp-slam flex min-h-[260px] flex-col items-center justify-center gap-3 p-6 text-center"
+                            className="ipl-panel-accent stamp-slam flex min-h-[220px] flex-col items-center justify-center gap-2.5 p-5 text-center sm:min-h-[260px]"
                             style={{
                                 borderColor: banner.isSetSkip
                                     ? '#f5c542'
@@ -1589,14 +1655,14 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                             }}
                         >
                             {banner.isSetSkip ? (
-                                <div className="flex h-20 w-20 items-center justify-center rounded-sm border border-[#f5c542]/50 bg-[#061533] text-[#f5c542]">
-                                    <FastForward className="h-10 w-10" />
+                                <div className="flex h-16 w-16 items-center justify-center rounded-sm border border-[#f5c542]/50 bg-[#061533] text-[#f5c542] sm:h-20 sm:w-20">
+                                    <FastForward className="h-8 w-8 sm:h-10 sm:w-10" />
                                 </div>
                             ) : (
                                 <PlayerPhoto
                                     player={banner.player}
                                     teamAccent={banner.team ? TEAM_COLORS[banner.team] : '#ef4444'}
-                                    className="h-28 w-28"
+                                    className="h-24 w-24 sm:h-28 sm:w-28"
                                 />
                             )}
                             <div
@@ -1613,7 +1679,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                         ? 'HAMMER DOWN — SOLD'
                                         : 'PASSED — UNSOLD'}
                             </div>
-                            <div className="font-broadcast text-5xl leading-none font-bold text-white">
+                            <div className="font-broadcast text-4xl leading-none font-bold text-white sm:text-5xl">
                                 {banner.player.name}
                             </div>
                             {banner.summaryNote && (
@@ -1622,7 +1688,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                 </div>
                             )}
                             {banner.kind === 'sold' && banner.team && (
-                                <div className="flex items-center gap-2 font-mono text-base font-black text-[#f5c542]">
+                                <div className="flex items-center gap-2 font-mono text-sm font-black text-[#f5c542] sm:text-base">
                                     <TeamShield team={banner.team} size="sm" />
                                     <span>
                                         {TEAM_NAMES[banner.team].toUpperCase()} ·{' '}
@@ -1638,42 +1704,45 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         </div>
                     ) : (
                         <>
-                            {/* 1. PLAYER SPOTLIGHT CARD */}
+                            {/* 1. ZERO-SCROLL COMPACT PLAYER SPOTLIGHT CARD */}
                             <div
-                                className={`ipl-panel-accent p-3.5 sm:p-4 ${bidTape.length >= 5 ? 'war-pulse' : ''
+                                className={`ipl-panel-accent p-3 sm:p-4 ${bidTape.length >= 5 ? 'war-pulse' : ''
                                     }`}
                             >
-                                <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch">
+                                <div className="flex items-stretch gap-3 sm:gap-4">
                                     <PlayerPhoto
                                         player={currentPlayer}
                                         teamAccent={bidder ? TEAM_COLORS[bidder] : undefined}
-                                        className="mx-auto h-44 w-44 sm:mx-0 sm:h-48 sm:w-44"
+                                        className="h-28 w-24 sm:h-48 sm:w-44"
                                     />
 
                                     <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
                                         <div>
                                             {nameParts.first && (
-                                                <div className="text-lg leading-tight font-semibold italic text-slate-200">
+                                                <div className="truncate text-sm leading-tight font-semibold italic text-slate-200 sm:text-lg">
                                                     {nameParts.first}
                                                 </div>
                                             )}
-                                            <h3 className="font-broadcast text-5xl leading-[0.9] font-bold italic text-white sm:text-6xl">
+                                            <h3 className="font-broadcast truncate text-4xl leading-[0.9] font-bold italic text-white sm:text-6xl">
                                                 {nameParts.last}
                                             </h3>
-                                            <div className="mt-1.5 h-0.5 w-24 bg-[#00b8ff]" />
+                                            <div className="mt-1 h-0.5 w-16 bg-[#00b8ff] sm:mt-1.5 sm:w-24" />
 
-                                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                                                <span className="ipl-skew-right bg-[#f5c542] px-3 py-0.5 font-mono text-[11px] font-black tracking-wide text-[#041024] uppercase">
+                                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:mt-2.5 sm:gap-2">
+                                                <span className="ipl-skew-right bg-[#f5c542] px-2.5 py-0.5 font-mono text-[10px] font-black tracking-wide text-[#041024] uppercase sm:px-3 sm:text-[11px]">
                                                     {currentPlayer.role}
                                                 </span>
                                                 {isCurrentOs && (
-                                                    <Plane className="h-4 w-4 text-white" />
+                                                    <Plane className="h-3.5 w-3.5 text-white sm:h-4 sm:w-4" />
                                                 )}
+                                                <span className="rounded-sm border border-[#f5c542]/50 bg-[#051029] px-1.5 py-0.5 font-mono text-[10px] font-black text-[#f5c542] sm:hidden">
+                                                    OVR {ratings.ovr}
+                                                </span>
                                             </div>
                                         </div>
 
-                                        <div className="mt-3 space-y-1.5 text-xs text-slate-200">
-                                            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--text-muted)]">
+                                        <div className="mt-2 space-y-1 text-xs text-slate-200 sm:mt-3">
+                                            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-[var(--text-muted)] sm:gap-2 sm:text-[11px]">
                                                 <span>
                                                     BASE:{' '}
                                                     <b className="tabular-nums text-white">
@@ -1682,24 +1751,22 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                                 </span>
                                                 <span>|</span>
                                                 <span>
-                                                    PREV:{' '}
                                                     <b className="text-[#00b8ff]">
                                                         {currentPlayer.team26 ||
                                                             currentPlayer.prev_team ||
-                                                            'OPEN POOL'}
+                                                            'OPEN'}
                                                     </b>
                                                 </span>
-                                            </div>
-                                            <div className="flex items-center gap-2.5 pt-0.5 font-mono text-xs font-black tracking-wider text-white uppercase">
-                                                <span className="rounded-sm border border-[#3898ff]/50 bg-[#082252] px-2 py-0.5 text-[10px] text-[#00b8ff]">
+                                                <span>|</span>
+                                                <span className="font-black text-white">
                                                     {getCountryCode(currentPlayer.country)}
                                                 </span>
-                                                <span>{currentPlayer.country}</span>
                                             </div>
                                         </div>
                                     </div>
 
-                                    <div className="flex shrink-0 flex-row items-center justify-around rounded-sm border border-[#3898ff]/45 bg-[#051029]/90 px-4 py-3 text-center sm:w-36 sm:flex-col sm:justify-center">
+                                    {/* Desktop OVR / BAT / BOWL Box */}
+                                    <div className="hidden shrink-0 flex-col items-center justify-center rounded-sm border border-[#3898ff]/45 bg-[#051029]/90 px-4 py-3 text-center sm:flex sm:w-36">
                                         <div>
                                             <div className="font-mono text-[10px] font-black tracking-wider text-[#f5c542]">
                                                 RATING (OVR)
@@ -1709,10 +1776,10 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                             </div>
                                         </div>
 
-                                        <div className="grid grid-cols-2 gap-3 border-l border-white/10 pl-4 sm:mt-3 sm:w-full sm:border-t sm:border-l-0 sm:pt-2.5 sm:pl-0">
+                                        <div className="mt-3 grid w-full grid-cols-2 gap-3 border-t border-white/10 pt-2.5">
                                             <div>
                                                 <div className="font-mono text-[8px] font-bold text-slate-400">
-                                                    BAT (OVR)
+                                                    BAT
                                                 </div>
                                                 <div className="font-broadcast tabular-nums text-3xl leading-none font-bold text-[#f5c542]">
                                                     {ratings.bat}
@@ -1720,7 +1787,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                             </div>
                                             <div>
                                                 <div className="font-mono text-[8px] font-bold text-slate-400">
-                                                    BOWL (OVR)
+                                                    BOWL
                                                 </div>
                                                 <div className="font-broadcast tabular-nums text-3xl leading-none font-bold text-[#f5c542]">
                                                     {ratings.bowl}
@@ -1731,40 +1798,40 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                 </div>
                             </div>
 
-                            {/* 2. CURRENT BID & CYAN TIMER BAR */}
+                            {/* 2. CURRENT BID + CYAN TIMER + COLLAPSIBLE PROXY + LIVE REACTIONS */}
                             <div className="ipl-panel-accent overflow-hidden">
-                                <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-                                    <div className="flex items-center gap-4">
+                                <div className="flex items-center justify-between gap-3 px-3 py-2.5 sm:px-4 sm:py-3.5">
+                                    <div className="flex items-center gap-3 sm:gap-4">
                                         {bidder ? (
-                                            <TeamShield team={bidder} size="lg" />
+                                            <TeamShield team={bidder} size="md" className="sm:h-12 sm:w-12" />
                                         ) : (
-                                            <span className="flex h-12 w-12 items-center justify-center rounded-sm border border-[#3898ff]/40 bg-[#061533] text-[#f5c542]">
-                                                <Gavel className="h-6 w-6" />
+                                            <span className="flex h-10 w-10 items-center justify-center rounded-sm border border-[#3898ff]/40 bg-[#061533] text-[#f5c542] sm:h-12 sm:w-12">
+                                                <Gavel className="h-5 w-5 sm:h-6 sm:w-6" />
                                             </span>
                                         )}
 
                                         <div>
-                                            <div className="font-mono text-[10px] font-black tracking-widest text-[var(--text-muted)] uppercase">
-                                                {bidder ? 'CURRENT BID' : 'OPENING BASE PRICE'}
+                                            <div className="font-mono text-[9px] font-black tracking-widest text-[var(--text-muted)] uppercase sm:text-[10px]">
+                                                {bidder ? 'CURRENT BID' : 'BASE PRICE'}
                                             </div>
-                                            <div className="font-broadcast tabular-nums text-5xl leading-none font-bold text-[#f5c542] sm:text-6xl">
+                                            <div className="font-broadcast tabular-nums text-4xl leading-none font-bold text-[#f5c542] sm:text-6xl">
                                                 {curBid.toFixed(2)} Cr
                                             </div>
-                                            <div className="font-mono text-xs font-bold text-slate-200">
+                                            <div className="font-mono text-[11px] font-bold text-slate-200 sm:text-xs">
                                                 {bidder
-                                                    ? `Leading: ${bidder}${bidder === myTeam ? ' (YOU)' : ''
+                                                    ? `Lead: ${bidder}${bidder === myTeam ? ' (YOU)' : ''
                                                     }`
-                                                    : 'Awaiting Opening Paddle'}
+                                                    : 'Awaiting Bid'}
                                             </div>
                                         </div>
                                     </div>
 
                                     <div className={`text-right ${isUrgent ? 'timer-urgent' : ''}`}>
-                                        <div className="inline-flex items-center gap-1.5 font-mono text-[10px] font-black tracking-widest text-[var(--text-muted)] uppercase">
-                                            <Clock className="h-3.5 w-3.5 text-[#00b8ff]" />
-                                            TIME LEFT
+                                        <div className="inline-flex items-center gap-1 font-mono text-[9px] font-black tracking-widest text-[var(--text-muted)] uppercase sm:text-[10px]">
+                                            <Clock className="h-3 w-3 text-[#00b8ff] sm:h-3.5 sm:w-3.5" />
+                                            TIME
                                         </div>
-                                        <div className="font-broadcast tabular-nums text-5xl leading-none font-bold text-[#00b8ff] sm:text-6xl">
+                                        <div className="font-broadcast tabular-nums text-4xl leading-none font-bold text-[#00b8ff] sm:text-6xl">
                                             {timeLeft.toFixed(1)} s
                                         </div>
                                     </div>
@@ -1779,67 +1846,91 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                         style={{ width: `${clockPct}%` }}
                                     />
                                 </div>
-                            </div>
 
-                            {/* OFFLINE PROXY AUTO-BID BAR */}
-                            {!userPassed && (
-                                <div
-                                    className={`ipl-panel flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[11px] ${proxyOn ? 'border-[#00b8ff] bg-[#07224d]/95' : ''
-                                        }`}
-                                >
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <Bot
-                                            className={`h-4 w-4 ${proxyOn ? 'text-[#00b8ff]' : 'text-slate-400'
-                                                }`}
-                                        />
-                                        <span className="font-black text-white uppercase">
-                                            PROXY AUTO-BID
-                                        </span>
-                                        {proxyOn && proxyCap > 0 && (
-                                            <span className="rounded-sm bg-[#00b8ff]/20 px-1.5 py-0.5 text-[9px] font-black text-[#00b8ff]">
-                                                ARMED UP TO {formatCr(proxyCap)}
-                                            </span>
-                                        )}
-                                        {proxyNotice && !proxyOn && (
-                                            <span className="text-[10px] font-bold text-rose-300">
-                                                {proxyNotice}
-                                            </span>
-                                        )}
-                                    </div>
-
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                        {[2, 5].map((delta) => (
+                                {/* Compact Action Strip: Collapsible Proxy Pill + Live Reactions */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#3898ff]/20 bg-[#051230]/85 px-3 py-1.5">
+                                    {!userPassed ? (
+                                        <div className="flex items-center gap-2">
                                             <button
-                                                key={delta}
                                                 type="button"
                                                 onClick={() => {
-                                                    const val = Math.min(
-                                                        purses[myTeam],
-                                                        Number((Math.max(curBid, nextBid) + delta).toFixed(2))
-                                                    );
-                                                    setProxyInput(val.toFixed(2));
-                                                    if (proxyOn) setProxyCap(val);
+                                                    haptics.tap();
+                                                    setProxyExpanded((v) => !v);
                                                 }}
-                                                className="hud-btn-secondary px-2 py-1 text-[10px]"
+                                                className={`inline-flex items-center gap-1.5 rounded-sm border px-2.5 py-1 font-mono text-[10px] font-black uppercase transition ${proxyOn
+                                                        ? 'border-[#00b8ff] bg-[#00b8ff]/20 text-[#00b8ff]'
+                                                        : 'border-[#3898ff]/35 bg-[#061533] text-slate-200 hover:border-[#00b8ff]'
+                                                    }`}
                                             >
-                                                +{delta} CR
+                                                <Bot className="h-3.5 w-3.5" />
+                                                {proxyOn && proxyCap > 0
+                                                    ? `AUTO ≤ ${formatCr(proxyCap)}`
+                                                    : 'AUTO-BID'}
+                                                {proxyExpanded ? (
+                                                    <ChevronUp className="h-3 w-3" />
+                                                ) : (
+                                                    <ChevronDown className="h-3 w-3" />
+                                                )}
                                             </button>
-                                        ))}
-                                        <input
-                                            type="number"
-                                            step={0.5}
-                                            min={currentBase}
-                                            max={purses[myTeam]}
-                                            value={proxyInput}
-                                            onChange={(e) => setProxyInput(e.target.value)}
-                                            placeholder="Max Cr"
-                                            className="w-20 rounded-sm border border-[#3898ff]/45 bg-[#040d21] px-2 py-1 tabular-nums text-xs font-black text-[#f5c542] outline-none focus:border-[#00b8ff]"
-                                        />
+                                            {proxyNotice && !proxyOn && (
+                                                <span className="hidden font-mono text-[9px] font-bold text-rose-300 sm:inline">
+                                                    {proxyNotice}
+                                                </span>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <span className="font-mono text-[10px] font-bold text-rose-300">
+                                            PASSED — AI FAST-FORWARDING
+                                        </span>
+                                    )}
+
+                                    <ReactionBar onReact={sendReaction} />
+                                </div>
+
+                                {/* Collapsible Proxy Auto-Bid Drawer */}
+                                {proxyExpanded && !userPassed && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#00b8ff]/35 bg-[#07224d]/95 px-3 py-2 font-mono text-[11px]">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            {[2, 5].map((delta) => (
+                                                <button
+                                                    key={delta}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const val = Math.min(
+                                                            purses[myTeam],
+                                                            Number(
+                                                                (
+                                                                    Math.max(curBid, nextBid) +
+                                                                    delta
+                                                                ).toFixed(2)
+                                                            )
+                                                        );
+                                                        setProxyInput(val.toFixed(2));
+                                                        if (proxyOn) setProxyCap(val);
+                                                    }}
+                                                    className="hud-btn-secondary px-2 py-1 text-[10px]"
+                                                >
+                                                    +{delta} CR
+                                                </button>
+                                            ))}
+                                            <input
+                                                type="number"
+                                                step={0.5}
+                                                min={currentBase}
+                                                max={purses[myTeam]}
+                                                value={proxyInput}
+                                                onChange={(e) => setProxyInput(e.target.value)}
+                                                placeholder="Max Cr"
+                                                className="w-20 rounded-sm border border-[#3898ff]/45 bg-[#040d21] px-2 py-1 tabular-nums text-xs font-black text-[#f5c542] outline-none focus:border-[#00b8ff]"
+                                            />
+                                        </div>
+
                                         <button
                                             type="button"
                                             disabled={squadFull || osFull}
                                             onClick={() => {
                                                 audio.click();
+                                                haptics.tap();
                                                 setProxyNotice(null);
                                                 if (proxyOn) {
                                                     setProxyOn(false);
@@ -1849,12 +1940,15 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                                         purses[myTeam],
                                                         Math.max(
                                                             nextBid,
-                                                            Number.isFinite(parsed) ? parsed : nextBid
+                                                            Number.isFinite(parsed)
+                                                                ? parsed
+                                                                : nextBid
                                                         )
                                                     );
                                                     setProxyInput(capVal.toFixed(2));
                                                     setProxyCap(capVal);
                                                     setProxyOn(true);
+                                                    setProxyExpanded(false);
                                                 }
                                             }}
                                             className={`rounded-sm px-3 py-1 text-[10px] font-black uppercase transition ${proxyOn
@@ -1862,14 +1956,14 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                                                     : 'border border-[#00b8ff]/55 bg-[#0a2352] text-[#00b8ff] hover:bg-[#00b8ff]/20'
                                                 }`}
                                         >
-                                            {proxyOn ? 'AUTO: ON' : 'ARM AUTO'}
+                                            {proxyOn ? 'DISABLE AUTO' : 'ARM AUTO-BID'}
                                         </button>
                                     </div>
-                                </div>
-                            )}
+                                )}
+                            </div>
 
-                            {/* 3. BID HISTORY PANEL */}
-                            <div className="ipl-panel overflow-hidden">
+                            {/* 3. DESKTOP BID HISTORY PANEL (Mobile opens via bottom sheet) */}
+                            <div className="ipl-panel hidden overflow-hidden lg:block">
                                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 bg-[#07193c] pr-3">
                                     <span className="ipl-skew-right bg-[#f5c542] px-4 py-1 font-mono text-[11px] font-black tracking-wider text-[#041024] uppercase">
                                         BID HISTORY
@@ -1911,36 +2005,132 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                     )}
                 </div>
 
-                {/* RIGHT SIDEBAR: LIVE TEAM STANDINGS & INTEL INSPECTOR (4 COLS) */}
-                <LiveTeamInspector
-                    franchises={franchiseOverviewList}
-                    myTeam={myTeam}
-                    leadingBidder={bidder}
-                    passedTeams={userPassed ? [myTeam] : []}
-                    onOpenFullModal={(team) =>
-                        setFranchiseModal({ open: true, team, mode: 'overview' })
-                    }
-                />
+                {/* DESKTOP RIGHT SIDEBAR: LIVE TEAM STANDINGS & INTEL INSPECTOR */}
+                <div className="hidden lg:col-span-4 lg:block">
+                    <LiveTeamInspector
+                        franchises={franchiseOverviewList}
+                        myTeam={myTeam}
+                        leadingBidder={bidder}
+                        passedTeams={userPassed ? [myTeam] : []}
+                        onOpenFullModal={(team) =>
+                            setFranchiseModal({ open: true, team, mode: 'overview' })
+                        }
+                    />
+                </div>
             </div>
 
-            {/* CLEAN FIXED BOTTOM BIDDING CONSOLE (+1 / +2 / +5 CR JUMPS + LIVE SQUAD ADVISOR) */}
+            {/* MOBILE SLIDE-UP BOTTOM SHEET (TEAMS / BID HISTORY) */}
+            <AnimatePresence>
+                {mobileSheet !== 'none' && (
+                    <motion.div
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        className="fixed inset-0 z-40 flex items-end bg-black/70 backdrop-blur-xs lg:hidden"
+                        onClick={() => setMobileSheet('none')}
+                    >
+                        <motion.div
+                            initial={{ y: '100%' }}
+                            animate={{ y: 0 }}
+                            exit={{ y: '100%' }}
+                            transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+                            className="max-h-[78vh] w-full overflow-y-auto rounded-t-lg border-t-2 border-[#f5c542] bg-[#040d21] p-3 pb-6 shadow-2xl"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="mb-2.5 flex items-center justify-between border-b border-[#3898ff]/30 pb-2">
+                                <span className="font-mono text-xs font-black text-[#f5c542] uppercase">
+                                    {mobileSheet === 'teams'
+                                        ? 'LIVE FRANCHISE STANDINGS & INTEL'
+                                        : `LOT BID HISTORY (${bidTape.length})`}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setMobileSheet('none')}
+                                    className="hud-btn-secondary p-1 text-slate-300"
+                                >
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </div>
+
+                            {mobileSheet === 'teams' ? (
+                                <LiveTeamInspector
+                                    franchises={franchiseOverviewList}
+                                    myTeam={myTeam}
+                                    leadingBidder={bidder}
+                                    passedTeams={userPassed ? [myTeam] : []}
+                                    onOpenFullModal={(team) => {
+                                        setMobileSheet('none');
+                                        setFranchiseModal({ open: true, team, mode: 'overview' });
+                                    }}
+                                />
+                            ) : (
+                                <div className="space-y-1.5">
+                                    {bidTape.length === 0 ? (
+                                        <div className="py-8 text-center font-mono text-xs text-[var(--text-muted)]">
+                                            Awaiting opening paddle at {formatCr(currentBase)}...
+                                        </div>
+                                    ) : (
+                                        bidTape.map((b, idx) => (
+                                            <div
+                                                key={`${b.team}-${b.amount}-${idx}`}
+                                                className={`flex items-center justify-between rounded-sm px-3 py-2 font-mono tabular-nums text-xs ${idx === 0
+                                                        ? 'bg-[#3f3414]/90 font-black text-[#f5c542] ring-1 ring-[#f5c542]/45'
+                                                        : 'bg-[#061533] text-slate-200'
+                                                    }`}
+                                            >
+                                                <span className="flex items-center gap-2">
+                                                    <TeamShield team={b.team} size="xs" />
+                                                    {b.team}
+                                                </span>
+                                                <span>{formatCr(b.amount)}</span>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            )}
+                        </motion.div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
+            {/* CLEAN FIXED BOTTOM BIDDING CONSOLE + MOBILE DRAWER TOGGLES */}
             <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
-                <div className="mx-auto mb-1.5 flex max-w-6xl flex-wrap items-center justify-between gap-2 rounded-sm border border-[#3898ff]/25 bg-[#07183b]/90 px-2.5 py-1 font-mono text-[10px]">
+                <div className="mx-auto mb-1.5 flex max-w-6xl items-center justify-between gap-2 rounded-sm border border-[#3898ff]/25 bg-[#07183b]/90 px-2.5 py-1 font-mono text-[10px]">
                     <span className="truncate font-bold text-slate-200">
                         <span className="text-[#00b8ff]">NEED:</span>{' '}
                         {squadAdvice.needs.length > 0
-                            ? squadAdvice.needs.join(' · ')
-                            : 'BALANCED XI READY'}
-                    </span>
-                    <span className="flex items-center gap-2.5 tabular-nums text-slate-300">
-                        <span>
-                            OS LEFT: <b className="text-white">{squadAdvice.osLeft}</b>
-                        </span>
-                        <span>
-                            SAFE MAX:{' '}
+                            ? squadAdvice.needs.slice(0, 2).join(' · ')
+                            : 'BALANCED XI'}{' '}
+                        <span className="hidden text-slate-300 sm:inline">
+                            · OS LEFT: <b className="text-white">{squadAdvice.osLeft}</b> · SAFE:{' '}
                             <b className="text-[#f5c542]">{formatCr(squadAdvice.safeMax)}</b>
                         </span>
                     </span>
+
+                    <div className="flex shrink-0 items-center gap-1.5 lg:hidden">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                haptics.tap();
+                                setMobileSheet('teams');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-sm border border-[#f5c542]/45 bg-[#040d21] px-2 py-0.5 font-mono text-[9px] font-black text-[#f5c542]"
+                        >
+                            <Users className="h-3 w-3" />
+                            TEAMS
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                haptics.tap();
+                                setMobileSheet('history');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-sm border border-[#00b8ff]/45 bg-[#040d21] px-2 py-0.5 font-mono text-[9px] font-black text-[#00b8ff]"
+                        >
+                            <History className="h-3 w-3" />
+                            BIDS ({bidTape.length})
+                        </button>
+                    </div>
                 </div>
 
                 <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-1.5 sm:gap-2">
@@ -1948,7 +2138,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         type="button"
                         disabled={bidBlocked || !currentPlayer || Boolean(banner)}
                         onClick={() => placeUserBid()}
-                        className="paddle-btn flex min-w-[140px] flex-1 items-center justify-center gap-2 py-3 text-sm sm:text-base"
+                        className="paddle-btn flex min-w-[130px] flex-1 items-center justify-center gap-1.5 py-3 text-sm sm:gap-2 sm:text-base"
                     >
                         <Gavel className="h-4 w-4" />
                         {bidCtaLabel}
@@ -1964,7 +2154,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         }
                         onClick={() => placeUserBid(jumpOneBid)}
                         title={`Jump bid directly to ${formatCr(jumpOneBid)}`}
-                        className="hud-btn-secondary px-2.5 py-3 font-mono text-[11px] sm:px-3 sm:text-xs"
+                        className="hud-btn-secondary px-2 py-3 font-mono text-[11px] sm:px-3 sm:text-xs"
                     >
                         +1 CR
                     </button>
@@ -1979,7 +2169,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         }
                         onClick={() => placeUserBid(jumpTwoBid)}
                         title={`Jump bid directly to ${formatCr(jumpTwoBid)}`}
-                        className="hud-btn-secondary border-[#00b8ff]/45 px-2.5 py-3 font-mono text-[11px] text-[#00b8ff] sm:px-3 sm:text-xs"
+                        className="hud-btn-secondary border-[#00b8ff]/45 px-2 py-3 font-mono text-[11px] text-[#00b8ff] sm:px-3 sm:text-xs"
                     >
                         +2 CR
                     </button>
@@ -1994,7 +2184,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         }
                         onClick={() => placeUserBid(jumpFiveBid)}
                         title={`Jump bid directly to ${formatCr(jumpFiveBid)}`}
-                        className="hud-btn-secondary border-[#f5c542]/55 px-2.5 py-3 font-mono text-[11px] text-[#f5c542] sm:px-3 sm:text-xs"
+                        className="hud-btn-secondary border-[#f5c542]/55 px-2 py-3 font-mono text-[11px] text-[#f5c542] sm:px-3 sm:text-xs"
                     >
                         +5 CR
                     </button>
@@ -2004,7 +2194,7 @@ export function OfflineAiArena({ onExit }: { onExit: () => void }) {
                         disabled={passDisabled}
                         onClick={handlePassLot}
                         title="Pass on this player (Hotkey: P) to fast-forward bots and close the lot"
-                        className={`hud-btn-secondary inline-flex items-center gap-1 px-3 py-3 font-mono text-xs sm:px-4 ${userPassed
+                        className={`hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-3 font-mono text-xs sm:px-4 ${userPassed
                                 ? 'border-rose-500/60 bg-rose-950/60 text-rose-300'
                                 : 'border-rose-400/45 text-rose-200 hover:border-rose-400'
                             }`}
