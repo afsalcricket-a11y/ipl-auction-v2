@@ -42,43 +42,167 @@ const KNOWN_LEADERS = new Set([
     'ben stokes',
 ]);
 
+// Priority core pillars each franchise tries to protect in retentions & RTMs
+const FRANCHISE_CORE_STARS: Record<TeamCode, string[]> = {
+    CSK: [
+        'ruturaj gaikwad',
+        'ravindra jadeja',
+        'matheesha pathirana',
+        'shivam dube',
+        'ms dhoni',
+        'noor ahmad',
+        'rachin ravindra',
+        'devon conway',
+        'khaleel ahmed',
+    ],
+    MI: [
+        'jasprit bumrah',
+        'suryakumar yadav',
+        'hardik pandya',
+        'rohit sharma',
+        'tilak varma',
+        'trent boult',
+        'naman dhir',
+        'mitchell santner',
+        'deepak chahar',
+    ],
+    RCB: [
+        'virat kohli',
+        'rajat patidar',
+        'josh hazlewood',
+        'phil salt',
+        'bhuvneshwar kumar',
+        'jitesh sharma',
+        'yash dayal',
+        'liam livingstone',
+        'krunal pandya',
+    ],
+    KKR: [
+        'sunil narine',
+        'varun chakravarthy',
+        'rinku singh',
+        'andre russell',
+        'harshit rana',
+        'ramandeep singh',
+        'venkatesh iyer',
+        'ajinkya rahane',
+        'quinton de kock',
+    ],
+    SRH: [
+        'heinrich klaasen',
+        'pat cummins',
+        'abhishek sharma',
+        'travis head',
+        'nitish kumar reddy',
+        'ishan kishan',
+        'mohammed shami',
+        'harshal patel',
+    ],
+    RR: [
+        'sanju samson',
+        'yashasvi jaiswal',
+        'riyan parag',
+        'dhruv jurel',
+        'jofra archer',
+        'shimron hetmyer',
+        'sandeep sharma',
+        'wanindu hasaranga',
+    ],
+    DC: [
+        'axar patel',
+        'kuldeep yadav',
+        'kl rahul',
+        'tristan stubbs',
+        'mitchell starc',
+        't natarajan',
+        'abishek porel',
+        'jake fraser-mcgurk',
+    ],
+    PBKS: [
+        'shreyas iyer',
+        'arshdeep singh',
+        'yuzvendra chahal',
+        'shashank singh',
+        'prabhsimran singh',
+        'marco jansen',
+        'marcus stoinis',
+        'glenn maxwell',
+    ],
+    GT: [
+        'shubman gill',
+        'rashid khan',
+        'sai sudharsan',
+        'jos buttler',
+        'mohammed siraj',
+        'kagiso rabada',
+        'prasidh krishna',
+        'rahul tewatia',
+    ],
+    LSG: [
+        'nicholas pooran',
+        'rishabh pant',
+        'ravi bishnoi',
+        'mayank yadav',
+        'mitchell marsh',
+        'david miller',
+        'avesh khan',
+        'ayush badoni',
+        'mohsin khan',
+    ],
+};
+
 const FRANCHISE_DNA: Record<
     TeamCode,
-    { spinBias: number; paceBias: number; arBias: number; starAggression: number }
+    {
+        spinBias: number;
+        paceBias: number;
+        arBias: number;
+        wkBias: number;
+        starAggression: number;
+        retentionStyle: 'core_lock' | 'balanced' | 'purse_rebuild';
+        idealRetentions: number;
+    }
 > = {
-    CSK: { spinBias: 1.18, paceBias: 1.0, arBias: 1.15, starAggression: 1.04 },
-    MI: { spinBias: 1.0, paceBias: 1.18, arBias: 1.12, starAggression: 1.08 },
-    RCB: { spinBias: 1.02, paceBias: 1.12, arBias: 1.06, starAggression: 1.1 },
-    KKR: { spinBias: 1.16, paceBias: 1.04, arBias: 1.18, starAggression: 1.06 },
-    SRH: { spinBias: 1.0, paceBias: 1.16, arBias: 1.08, starAggression: 1.09 },
-    RR: { spinBias: 1.14, paceBias: 1.08, arBias: 1.05, starAggression: 1.03 },
-    DC: { spinBias: 1.1, paceBias: 1.1, arBias: 1.08, starAggression: 1.05 },
-    PBKS: { spinBias: 1.02, paceBias: 1.14, arBias: 1.12, starAggression: 1.1 },
-    GT: { spinBias: 1.12, paceBias: 1.14, arBias: 1.1, starAggression: 1.04 },
-    LSG: { spinBias: 1.06, paceBias: 1.12, arBias: 1.12, starAggression: 1.07 },
+    CSK: { spinBias: 1.2, paceBias: 1.02, arBias: 1.18, wkBias: 1.06, starAggression: 1.04, retentionStyle: 'core_lock', idealRetentions: 5 },
+    MI: { spinBias: 1.0, paceBias: 1.2, arBias: 1.14, wkBias: 1.04, starAggression: 1.09, retentionStyle: 'core_lock', idealRetentions: 5 },
+    RCB: { spinBias: 1.03, paceBias: 1.15, arBias: 1.08, wkBias: 1.08, starAggression: 1.12, retentionStyle: 'balanced', idealRetentions: 3 },
+    KKR: { spinBias: 1.18, paceBias: 1.06, arBias: 1.2, wkBias: 1.05, starAggression: 1.07, retentionStyle: 'core_lock', idealRetentions: 5 },
+    SRH: { spinBias: 1.02, paceBias: 1.16, arBias: 1.1, wkBias: 1.1, starAggression: 1.1, retentionStyle: 'core_lock', idealRetentions: 5 },
+    RR: { spinBias: 1.14, paceBias: 1.1, arBias: 1.06, wkBias: 1.1, starAggression: 1.04, retentionStyle: 'core_lock', idealRetentions: 4 },
+    DC: { spinBias: 1.14, paceBias: 1.12, arBias: 1.1, wkBias: 1.08, starAggression: 1.06, retentionStyle: 'balanced', idealRetentions: 4 },
+    PBKS: { spinBias: 1.05, paceBias: 1.15, arBias: 1.14, wkBias: 1.05, starAggression: 1.12, retentionStyle: 'purse_rebuild', idealRetentions: 2 },
+    GT: { spinBias: 1.14, paceBias: 1.16, arBias: 1.1, wkBias: 1.04, starAggression: 1.05, retentionStyle: 'core_lock', idealRetentions: 4 },
+    LSG: { spinBias: 1.08, paceBias: 1.14, arBias: 1.12, wkBias: 1.08, starAggression: 1.08, retentionStyle: 'balanced', idealRetentions: 4 },
 };
 
 const SQUAD_TARGET = {
     bat: 6,
-    wk: 3,
+    wk: 2,
+    maxWk: 3,
     ar: 4,
-    pace: 6,
+    pace: 5,
     spin: 3,
     minTotal: 18,
-    idealTotal: 22,
+    idealTotal: 21,
     maxTotal: 25,
     maxOs: 8,
+    idealPlayingOs: 4,
 };
 
 export interface SquadAudit {
     total: number;
     os: number;
+    eliteOs: number;
     indian: number;
     bat: number;
     wk: number;
     ar: number;
     pace: number;
     spin: number;
+    eliteBat: number;
+    eliteBowl: number;
+    eliteAr: number;
+    eliteWk: number;
     captains: number;
     marqueeStars: number;
     avgRating: number;
@@ -113,11 +237,39 @@ function normName(name?: string | null): string {
 
 function getRoleBucket(player: Player): 'wk' | 'ar' | 'spin' | 'pace' | 'bat' {
     const role = (player.role || '').toLowerCase();
-    if (role.includes('wk')) return 'wk';
-    if (role.includes('all')) return 'ar';
-    if (role.includes('spin')) return 'spin';
-    if (role.includes('bowler') || role.includes('pace')) return 'pace';
+    const raw = player as Player & Record<string, any>;
+    const style = String(raw.bowl_type ?? raw.style ?? '').toLowerCase();
+    if (role.includes('wk') || role.includes('keep')) return 'wk';
+    if (role.includes('all') || role === 'ar') return 'ar';
+    if (
+        role.includes('spin') ||
+        style.includes('spin') ||
+        style.includes('legbreak') ||
+        style.includes('orthodox') ||
+        style.includes('offbreak')
+    ) {
+        return 'spin';
+    }
+    if (role.includes('bowler') || role.includes('bowl') || role.includes('pace') || role.includes('fast')) {
+        return 'pace';
+    }
     return 'bat';
+}
+
+function getCoreStarRank(team: TeamCode, player?: Player | null): number {
+    if (!player) return -1;
+    const n = normName(player.name);
+    if (!n) return -1;
+    const list = FRANCHISE_CORE_STARS[team] ?? [];
+    const exact = list.indexOf(n);
+    if (exact >= 0) return exact;
+    // Partial last-name match fallback (e.g. "S. Yadav" or "J. Bumrah")
+    const parts = n.split(' ');
+    const last = parts[parts.length - 1];
+    if (last && last.length >= 5) {
+        return list.findIndex((star) => star.endsWith(` ${last}`) || star === last);
+    }
+    return -1;
 }
 
 export function isCaptainCandidate(player?: Player | null): boolean {
@@ -209,43 +361,68 @@ export function resolveBasePriceCr(raw?: any): number {
 
 export function auditSquad(rosterPlayers: Player[]): SquadAudit {
     let os = 0;
+    let eliteOs = 0;
     let bat = 0;
     let wk = 0;
     let ar = 0;
     let pace = 0;
     let spin = 0;
+    let eliteBat = 0;
+    let eliteBowl = 0;
+    let eliteAr = 0;
+    let eliteWk = 0;
     let captains = 0;
     let marqueeStars = 0;
     let ratingSum = 0;
 
     for (const p of rosterPlayers) {
         const isOs = Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india';
-        if (isOs) os++;
         const parsedRating = Number(p.rating ?? 78);
         const safeRating = Number.isFinite(parsedRating) ? parsedRating : 78;
         ratingSum += safeRating;
+
+        if (isOs) {
+            os++;
+            if (safeRating >= 83) eliteOs++;
+        }
 
         if (isCaptainCandidate(p)) captains++;
         if (safeRating >= 88) marqueeStars++;
 
         const bucket = getRoleBucket(p);
-        if (bucket === 'wk') wk++;
-        else if (bucket === 'ar') ar++;
-        else if (bucket === 'spin') spin++;
-        else if (bucket === 'pace') pace++;
-        else bat++;
+        if (bucket === 'wk') {
+            wk++;
+            if (safeRating >= 82) eliteWk++;
+        } else if (bucket === 'ar') {
+            ar++;
+            if (safeRating >= 82) eliteAr++;
+        } else if (bucket === 'spin') {
+            spin++;
+            if (safeRating >= 82) eliteBowl++;
+        } else if (bucket === 'pace') {
+            pace++;
+            if (safeRating >= 82) eliteBowl++;
+        } else {
+            bat++;
+            if (safeRating >= 82) eliteBat++;
+        }
     }
 
     const total = rosterPlayers.length;
     return {
         total,
         os,
+        eliteOs,
         indian: total - os,
         bat,
         wk,
         ar,
         pace,
         spin,
+        eliteBat,
+        eliteBowl,
+        eliteAr,
+        eliteWk,
         captains,
         marqueeStars,
         avgRating: total > 0 ? ratingSum / total : 0,
@@ -260,7 +437,7 @@ function stableAffinity(team: TeamCode, playerId: number | string): number {
         hash = Math.imul(hash, 16777619);
     }
     const norm = ((hash >>> 0) % 1000) / 1000;
-    return 0.9 + norm * 0.22;
+    return 0.91 + norm * 0.2;
 }
 
 function getTierEconomics(
@@ -274,56 +451,56 @@ function getTierEconomics(
 } {
     if (rating >= 94 || (setOrd === 1 && rating >= 91)) {
         return {
-            fairValue: 16.5 + Math.max(0, rating - 93) * 1.35,
-            hardCap: 25.5,
+            fairValue: 17.0 + Math.max(0, rating - 93) * 1.4,
+            hardCap: 26.5,
             tier: 'marquee',
         };
     }
     if (rating >= 90 || setOrd === 1) {
         return {
-            fairValue: 12.5 + Math.max(0, rating - 89) * 1.15,
-            hardCap: 21.0,
+            fairValue: 13.0 + Math.max(0, rating - 89) * 1.2,
+            hardCap: 21.5,
             tier: 'marquee',
         };
     }
     if (rating >= 86 || setOrd === 2) {
         return {
-            fairValue: 8.25 + Math.max(0, rating - 85) * 1.0,
-            hardCap: 15.5,
+            fairValue: 8.75 + Math.max(0, rating - 85) * 1.05,
+            hardCap: 16.0,
             tier: 'starter',
         };
     }
     if (rating >= 82 || setOrd <= 4) {
         return {
-            fairValue: 4.5 + Math.max(0, rating - 81) * 0.85,
-            hardCap: 10.5,
+            fairValue: 4.8 + Math.max(0, rating - 81) * 0.9,
+            hardCap: 11.25,
             tier: 'starter',
         };
     }
     if (rating >= 78 || setOrd <= 7) {
         return {
-            fairValue: 2.0 + Math.max(0, rating - 77) * 0.55,
-            hardCap: 6.25,
+            fairValue: 2.15 + Math.max(0, rating - 77) * 0.58,
+            hardCap: 6.5,
             tier: 'regular',
         };
     }
     if (rating >= 74) {
         return {
-            fairValue: Math.max(base * 1.4, 0.9 + Math.max(0, rating - 73) * 0.25),
-            hardCap: 3.25,
+            fairValue: Math.max(base * 1.45, 0.95 + Math.max(0, rating - 73) * 0.28),
+            hardCap: 3.5,
             tier: 'depth',
         };
     }
     return {
-        fairValue: Math.max(base, 0.5 + Math.max(0, rating - 68) * 0.12),
-        hardCap: Math.max(base * 2.2, 1.75),
+        fairValue: Math.max(base, 0.5 + Math.max(0, rating - 68) * 0.14),
+        hardCap: Math.max(base * 2.2, 1.85),
         tier: 'depth',
     };
 }
 
 /**
- * Estimates what a player would realistically fetch in an open IPL Mega Auction
- * so AI owners decide whether locking a retention slab beats buying back / RTM.
+ * Estimates open Mega Auction market price so AI owners decide smartly
+ * whether locking a retention slab beats buying back / exercising RTM.
  */
 function estimateMegaAuctionMarketPrice(team: TeamCode, p: Player): number {
     const rating = Number(p.rating ?? 78);
@@ -332,25 +509,31 @@ function estimateMegaAuctionMarketPrice(team: TeamCode, p: Player): number {
     const isOs = Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india';
     const bucket = getRoleBucket(p);
     const dna = FRANCHISE_DNA[team];
+    const coreRank = getCoreStarRank(team, p);
 
     let est: number;
-    if (rating >= 95) est = 22.0;
-    else if (rating >= 92) est = 18.0 + (rating - 92) * 1.2;
-    else if (rating >= 89) est = 14.5 + (rating - 89) * 1.1;
-    else if (rating >= 86) est = 11.2 + (rating - 86) * 1.05;
-    else if (rating >= 83) est = 8.0 + (rating - 83) * 1.0;
-    else if (rating >= 80) est = 5.2 + (rating - 80) * 0.9;
-    else est = Math.max(base * 2, 2.5 + Math.max(0, rating - 75) * 0.5);
+    if (rating >= 95) est = 22.5;
+    else if (rating >= 92) est = 18.5 + (rating - 92) * 1.25;
+    else if (rating >= 89) est = 14.8 + (rating - 89) * 1.15;
+    else if (rating >= 86) est = 11.5 + (rating - 86) * 1.1;
+    else if (rating >= 83) est = 8.4 + (rating - 83) * 1.0;
+    else if (rating >= 80) est = 5.4 + (rating - 80) * 0.95;
+    else est = Math.max(base * 2.2, 2.5 + Math.max(0, rating - 75) * 0.55);
 
-    if (setOrd === 1 && est < 15.0) est = 15.0;
-    if (!isOs && rating >= 84) est *= 1.12; // Indian core scarcity premium
-    if (isCaptainCandidate(p)) est *= 1.1;  // Franchise leader premium
-    if (bucket === 'ar') est *= 1.06 * (dna.arBias / 1.1);
+    if (setOrd === 1 && est < 15.5) est = 15.5;
+    if (!isOs && rating >= 83) est *= 1.14; // Indian core scarcity premium
+    if (isCaptainCandidate(p)) est *= 1.12; // Franchise leader premium
+    if (bucket === 'ar') est *= 1.07 * (dna.arBias / 1.1);
     if (bucket === 'wk' && rating >= 84) est *= 1.08;
-    if (bucket === 'pace' && !isOs && rating >= 85) est *= 1.1;
+    if (bucket === 'pace' && !isOs && rating >= 84) est *= 1.12;
     if (bucket === 'spin') est *= dna.spinBias / 1.08;
 
-    return Number((est * (0.94 + (stableAffinity(team, p.id) - 0.9) * 0.55)).toFixed(2));
+    // Franchise icon / main core player bonus
+    if (coreRank >= 0 && coreRank <= 2) est += 2.6;
+    else if (coreRank >= 3 && coreRank <= 5) est += 1.6;
+    else if (coreRank >= 6) est += 0.8;
+
+    return Number((est * (0.95 + (stableAffinity(team, p.id) - 0.91) * 0.45)).toFixed(2));
 }
 
 export function evaluateFranchiseBid(params: {
@@ -385,12 +568,26 @@ export function evaluateFranchiseBid(params: {
 
     const audit = auditSquad(rosterPlayers);
     const isOs = Boolean(player.is_overseas) || (player.country || '').toLowerCase() !== 'india';
+    const rawRating = Number(player.rating ?? 80);
+    const rating = Number.isFinite(rawRating) ? rawRating : 80;
+    const bucket = getRoleBucket(player);
 
     if (audit.total >= SQUAD_TARGET.maxTotal) {
         return { shouldBid: false, maxValuation: 0, nextBid, reason: 'Squad full (25/25)' };
     }
     if (isOs && audit.os >= SQUAD_TARGET.maxOs) {
         return { shouldBid: false, maxValuation: 0, nextBid, reason: 'Overseas full (8/8)' };
+    }
+
+    // Hard anti-hoarding guards (real owners never buy 4 WKs or 8 pacers)
+    if (bucket === 'wk' && audit.wk >= SQUAD_TARGET.maxWk && rating < 90) {
+        return { shouldBid: false, maxValuation: 0, nextBid, reason: 'WK room full' };
+    }
+    if (bucket === 'spin' && audit.spin >= 4 && rating < 88) {
+        return { shouldBid: false, maxValuation: 0, nextBid, reason: 'Spin room full' };
+    }
+    if (bucket === 'pace' && audit.pace >= 7 && rating < 88) {
+        return { shouldBid: false, maxValuation: 0, nextBid, reason: 'Pace room full' };
     }
 
     const slotsToMin = Math.max(0, SQUAD_TARGET.minTotal - audit.total - 1);
@@ -401,111 +598,151 @@ export function evaluateFranchiseBid(params: {
         return { shouldBid: false, maxValuation: spendablePurse, nextBid, reason: 'Purse reserve' };
     }
 
-    const role = (player.role || '').toLowerCase();
     const dna = FRANCHISE_DNA[team];
     let roleNeed = 1.0;
     let roleLabel = 'BAT';
 
-    if (role.includes('wk')) {
+    if (bucket === 'wk') {
         roleLabel = 'WK';
-        if (audit.wk === 0) roleNeed = 1.32;
-        else if (audit.wk === 1) roleNeed = 1.08;
-        else if (audit.wk === 2) roleNeed = 0.62;
-        else roleNeed = 0.25;
-    } else if (role.includes('all')) {
+        if (audit.wk === 0) roleNeed = 1.38 * dna.wkBias;
+        else if (audit.eliteWk === 0 && rating >= 84) roleNeed = 1.24 * dna.wkBias;
+        else if (audit.wk === 1) roleNeed = 0.92;
+        else roleNeed = 0.42;
+    } else if (bucket === 'ar') {
         roleLabel = 'AR';
-        if (audit.ar === 0) roleNeed = 1.28 * dna.arBias;
-        else if (audit.ar < 3) roleNeed = 1.12 * dna.arBias;
-        else if (audit.ar < SQUAD_TARGET.ar) roleNeed = 0.92;
-        else if (audit.ar === SQUAD_TARGET.ar) roleNeed = 0.65;
-        else roleNeed = 0.35;
-    } else if (role.includes('spin')) {
+        if (audit.ar === 0) roleNeed = 1.34 * dna.arBias;
+        else if (audit.ar < 2 || (audit.eliteAr === 0 && rating >= 84)) roleNeed = 1.18 * dna.arBias;
+        else if (audit.ar < SQUAD_TARGET.ar) roleNeed = 0.96;
+        else if (audit.ar === SQUAD_TARGET.ar) roleNeed = 0.62;
+        else roleNeed = 0.3;
+    } else if (bucket === 'spin') {
         roleLabel = 'SPIN';
-        if (audit.spin === 0) roleNeed = 1.28 * dna.spinBias;
-        else if (audit.spin === 1) roleNeed = 1.1 * dna.spinBias;
+        if (audit.spin === 0) roleNeed = 1.34 * dna.spinBias;
+        else if (audit.spin === 1) roleNeed = 1.14 * dna.spinBias;
         else if (audit.spin === 2) roleNeed = 0.78;
-        else roleNeed = 0.32;
-    } else if (role.includes('bowler') || role.includes('pace')) {
+        else roleNeed = 0.3;
+    } else if (bucket === 'pace') {
         roleLabel = 'PACE';
-        if (audit.pace < 2) roleNeed = 1.28 * dna.paceBias;
-        else if (audit.pace < 4) roleNeed = 1.12 * dna.paceBias;
-        else if (audit.pace < SQUAD_TARGET.pace) roleNeed = 0.85;
+        if (audit.pace < 2) roleNeed = 1.32 * dna.paceBias;
+        else if (audit.pace < 4) roleNeed = 1.14 * dna.paceBias;
+        else if (audit.pace < SQUAD_TARGET.pace) roleNeed = 0.86;
         else roleNeed = 0.38;
     } else {
         roleLabel = 'BAT';
-        if (audit.bat < 3) roleNeed = 1.22;
-        else if (audit.bat < 5) roleNeed = 1.05;
-        else if (audit.bat < SQUAD_TARGET.bat) roleNeed = 0.8;
+        if (audit.bat < 2) roleNeed = 1.28;
+        else if (audit.bat < 4) roleNeed = 1.1;
+        else if (audit.bat < SQUAD_TARGET.bat) roleNeed = 0.84;
         else roleNeed = 0.38;
     }
 
-    const rawRating = Number(player.rating ?? 80);
-    const rating = Number.isFinite(rawRating) ? rawRating : 80;
+    // Leadership & marquee core pacing
     const isLeader = isCaptainCandidate(player);
     let leaderMult = 1.0;
-
     if (isLeader) {
         if (audit.captains === 0) {
-            leaderMult = 1.2;
+            leaderMult = 1.24;
             roleLabel = `${roleLabel}·CAP`;
         } else if (audit.captains >= 2) {
-            leaderMult = 0.82;
+            leaderMult = 0.84;
         }
     }
-    if (rating >= 88 && audit.marqueeStars >= 3) {
-        leaderMult *= 0.8;
+    if (rating >= 88 && audit.marqueeStars >= 4) {
+        leaderMult *= 0.82;
     }
 
+    // Playing-XI overseas saturation vs Indian core value
     let balanceMult = 1.0;
+    const fillsZeroCoreRole =
+        (bucket === 'wk' && audit.wk === 0) ||
+        (bucket === 'spin' && audit.spin === 0) ||
+        (bucket === 'ar' && audit.ar === 0);
+
     if (isOs) {
-        if (audit.os >= 6 && rating < 85) balanceMult = 0.45;
-        else if (audit.os >= 4 && rating < 80) balanceMult = 0.68;
-    } else if (audit.indian < 12 && audit.total >= 9) {
-        balanceMult = 1.18;
+        if (audit.os >= 6 && rating < 86) {
+            balanceMult = 0.42;
+        } else if (audit.eliteOs >= SQUAD_TARGET.idealPlayingOs && !fillsZeroCoreRole) {
+            // Already has 4 starting overseas — don't blow big money on bench overseas
+            balanceMult = rating >= 91 ? 0.86 : 0.6;
+        } else if (audit.os >= 4 && rating < 81) {
+            balanceMult = 0.65;
+        }
+    } else {
+        // Indian starters are gold once a franchise already has 3+ overseas stars
+        if (audit.os >= 3 && rating >= 83) balanceMult = 1.18;
+        else if (audit.indian < 12 && audit.total >= 8) balanceMult = 1.16;
     }
 
     const setOrd = resolveSetNumber(player);
     const econ = getTierEconomics(rating, base, setOrd);
 
+    // Ex-franchise familiarity & core star loyalty
     const prevTeam = (player.prev_team || player.team26 || player.cur_team || '').trim().toUpperCase();
-    const loyaltyBoost = prevTeam === team ? 1.08 : 1.0;
+    const coreRank = getCoreStarRank(team, player);
+    const loyaltyBoost =
+        prevTeam === team && coreRank >= 0
+            ? 1.14
+            : prevTeam === team
+                ? 1.08
+                : coreRank >= 0
+                    ? 1.05
+                    : 1.0;
+
     const affinity = stableAffinity(team, player.id);
 
     const rawMult =
         roleNeed * leaderMult * balanceMult * dna.starAggression * loyaltyBoost * affinity;
-    const clampedMult = Math.min(1.38, Math.max(0.32, rawMult));
+    const clampedMult = Math.min(1.48, Math.max(0.28, rawMult));
 
-    const avgBudgetPerRemainingSlot = spendablePurse / Math.max(1, slotsToIdeal + 1);
+    // Dynamic purse pacing: protect money early, spend flush cash smartly mid/late
+    const avgBudgetPerSlot = spendablePurse / Math.max(1, slotsToIdeal + 1);
+    const flushBoost =
+        remainingPlayersCount <= 85 && avgBudgetPerSlot >= 5.5
+            ? Math.min(1.26, 1 + (avgBudgetPerSlot - 5.0) * 0.04)
+            : 1.0;
+
     let pursePacingCap = spendablePurse;
-
     if (econ.tier === 'marquee') {
         pursePacingCap = Math.min(
-            econ.hardCap,
-            avgBudgetPerRemainingSlot * 4.4,
-            spendablePurse * 0.34
+            econ.hardCap * flushBoost,
+            avgBudgetPerSlot * 4.6,
+            spendablePurse * 0.36
         );
     } else if (econ.tier === 'starter') {
         pursePacingCap = Math.min(
-            econ.hardCap,
-            avgBudgetPerRemainingSlot * 2.8,
-            spendablePurse * 0.25
+            econ.hardCap * flushBoost,
+            avgBudgetPerSlot * 3.0,
+            spendablePurse * 0.27
         );
     } else if (econ.tier === 'regular') {
         pursePacingCap = Math.min(
-            econ.hardCap,
-            avgBudgetPerRemainingSlot * 1.85,
-            spendablePurse * 0.16
+            econ.hardCap * flushBoost,
+            avgBudgetPerSlot * 1.95,
+            spendablePurse * 0.17
         );
     } else {
         pursePacingCap = Math.min(
             econ.hardCap,
-            avgBudgetPerRemainingSlot * 1.15,
-            spendablePurse * 0.1
+            avgBudgetPerSlot * 1.2,
+            spendablePurse * 0.11
         );
     }
 
-    const urgentSquadFill = audit.total < SQUAD_TARGET.minTotal && remainingPlayersCount <= 45;
-    let computedMax = Math.min(econ.fairValue * clampedMult, pursePacingCap, spendablePurse);
+    // Protect minimum bowling & WK skeleton before overspending on luxury batters
+    if (
+        bucket === 'bat' &&
+        audit.bat >= 3 &&
+        audit.pace + audit.spin < 3 &&
+        spendablePurse < 32
+    ) {
+        pursePacingCap = Math.min(pursePacingCap, spendablePurse * 0.25);
+    }
+
+    const urgentSquadFill = audit.total < SQUAD_TARGET.minTotal && remainingPlayersCount <= 48;
+    let computedMax = Math.min(
+        econ.fairValue * clampedMult * flushBoost,
+        pursePacingCap,
+        spendablePurse
+    );
 
     if (urgentSquadFill && computedMax < base && spendablePurse >= base) {
         computedMax = base;
@@ -524,7 +761,7 @@ export function evaluateFranchiseBid(params: {
     };
 }
 
-// ==================== REAL-OWNER AI AUTO-RETENTION ====================
+// ==================== REAL-OWNER AI CORE RETENTION ENGINE ====================
 export function chooseAiRetentions(params: {
     team: TeamCode;
     catalog: Player[];
@@ -542,6 +779,7 @@ export function chooseAiRetentions(params: {
     const { team, catalog, plan, takenPids, takenNames, preferredPoolIds } = params;
     const slabs =
         plan.key === '18_14_8' ? [18, 14, 8, 18, 14, 8] : [18, 14, 11, 18, 14, 8];
+    const dna = FRANCHISE_DNA[team];
 
     const filterEligible = (restrictToPool: boolean) =>
         catalog.filter((p) => {
@@ -558,82 +796,114 @@ export function chooseAiRetentions(params: {
         });
 
     let candidates = filterEligible(Boolean(preferredPoolIds && preferredPoolIds.size > 0));
-    if (candidates.length < 3) {
+    if (candidates.length < 4) {
         candidates = filterEligible(false);
     }
 
-    // Score each candidate by true Mega Auction market value + leadership + Indian core value
     const scored = candidates
         .map((p) => ({
             player: p,
             marketVal: estimateMegaAuctionMarketPrice(team, p),
+            coreRank: getCoreStarRank(team, p),
             rating: Number(p.rating ?? 78),
             isOs: Boolean(p.is_overseas) || (p.country || '').toLowerCase() !== 'india',
             bucket: getRoleBucket(p),
             isCap: isCaptainCandidate(p),
         }))
-        .sort((a, b) => b.marketVal - a.marketVal || b.rating - a.rating);
+        .sort(
+            (a, b) =>
+                b.marketVal - a.marketVal ||
+                (a.coreRank >= 0 ? 0 : 1) - (b.coreRank >= 0 ? 0 : 1) ||
+                b.rating - a.rating
+        );
+
+    const maxSlotsToConsider =
+        dna.retentionStyle === 'purse_rebuild'
+            ? 3
+            : dna.retentionStyle === 'balanced'
+                ? 4
+                : 5;
 
     const entries: AiRetentionPick[] = [];
     let purse = 120;
     let osCount = 0;
     let captainCount = 0;
+    let bowlerOrArCount = 0;
     const roleCount: Record<string, number> = { wk: 0, bat: 0, ar: 0, pace: 0, spin: 0 };
-
-    // Real-owner slot-by-slot evaluation:
-    // Slot 1-3: Lock franchise pillars + balanced Indian/match-winner core
-    // Slot 4 (18 Cr): Only pay the heavy 4th slab for a genuine superstar, else save 18Cr + keep 3 RTMs
-    // Slot 5-6: Only lock elite depth if purse stays healthy for a full 20-player squad
     const pickedIds = new Set<string>();
 
-    for (let slot = 0; slot < slabs.length; slot++) {
+    for (let slot = 0; slot < Math.min(slabs.length, maxSlotsToConsider); slot++) {
         const cost = slabs[slot];
-        const minPurseAfter = slot >= 4 ? 40 : slot === 3 ? 52 : 65;
+        // Leave enough auction purse to build a championship-caliber 20-player squad
+        const minPurseAfter =
+            dna.retentionStyle === 'purse_rebuild'
+                ? 76
+                : slot >= 4
+                    ? 42
+                    : slot === 3
+                        ? 54
+                        : 66;
         if (purse - cost < minPurseAfter) break;
 
-        // Minimum market value required to justify paying this slab instead of buying back / using RTM
+        // Real-owner value thresholds:
+        // Slots 1-2: Lock flagship stars & captains
+        // Slot 3 (₹11/8Cr): Great value slot for 3rd core pillar
+        // Slot 4 (₹18Cr): Expensive jump — only pay for a genuine star, else save ₹18Cr + keep 3 RTMs!
+        // Slot 5 (₹14Cr): Only for stacked core-lock franchises with elite depth
         const minMarketReq =
             slot === 0
-                ? 12.0
+                ? 11.0
                 : slot === 1
-                    ? 10.5
+                    ? 9.8
                     : slot === 2
-                        ? cost * 0.85
+                        ? Math.max(8.2, cost * 0.82)
                         : slot === 3
-                            ? 15.2
-                            : slot === 4
-                                ? 12.2
-                                : 8.5;
+                            ? dna.retentionStyle === 'core_lock'
+                                ? 13.8
+                                : 15.5
+                            : 12.0;
 
         let bestCand: (typeof scored)[number] | null = null;
-        let bestEffectiveVal = -1;
+        let bestScore = -1;
 
         for (const c of scored) {
             const pidStr = String(c.player.id);
             if (pickedIds.has(pidStr)) continue;
             if (c.isOs && osCount >= 2) continue;
 
-            // Keep core balanced: avoid retaining 3 of the same specialty unless extraordinary
             const curRoleCnt = roleCount[c.bucket] ?? 0;
-            if (curRoleCnt >= 2 && c.rating < 92) continue;
             if (c.bucket === 'wk' && curRoleCnt >= 1 && c.rating < 90) continue;
+            if (curRoleCnt >= 2 && c.rating < 91) continue;
 
             let effVal = c.marketVal;
-            // Bonus for locking a franchise captain if none retained yet
-            if (c.isCap && captainCount === 0) effVal += 1.4;
-            // Bonus for role diversity (e.g., adding a bowler/AR after retaining batters)
-            if (curRoleCnt === 0 && slot >= 1) effVal += 0.9;
-            // Slight penalty for taking 2nd overseas too early in slots 1-2
+            // Prioritize franchise captain / face of the franchise early
+            if (c.isCap && captainCount === 0) effVal += 1.8;
+            // Prioritize balanced spine: if first 2 picks were batters, boost top bowler/AR for slot 3
+            if (
+                slot >= 1 &&
+                bowlerOrArCount === 0 &&
+                (c.bucket === 'pace' || c.bucket === 'spin' || c.bucket === 'ar')
+            ) {
+                effVal += 1.4;
+            }
+            if (curRoleCnt === 0 && slot >= 1) effVal += 0.8;
+            // Keep Indian core strong early
+            if (!c.isOs && slot <= 2) effVal += 0.7;
             if (c.isOs && osCount >= 1 && slot < 2) effVal -= 1.0;
 
-            if (effVal >= minMarketReq && effVal > bestEffectiveVal) {
-                bestEffectiveVal = effVal;
+            if (effVal >= minMarketReq && effVal > bestScore) {
+                bestScore = effVal;
                 bestCand = c;
             }
         }
 
+        // Guarantee every franchise retains at least its #1 flagship star if one exists (rating >= 83)
+        if (!bestCand && slot === 0 && scored.length > 0 && scored[0].rating >= 83) {
+            bestCand = scored[0];
+        }
+
         if (!bestCand) {
-            // Stop here like a real owner: keep remaining purse & convert remaining slots to RTM cards
+            // Stop retaining like a smart owner — convert remaining slots into RTM cards & purse
             break;
         }
 
@@ -643,6 +913,13 @@ export function chooseAiRetentions(params: {
         purse = Number((purse - cost).toFixed(2));
         if (bestCand.isOs) osCount++;
         if (bestCand.isCap) captainCount++;
+        if (
+            bestCand.bucket === 'pace' ||
+            bestCand.bucket === 'spin' ||
+            bestCand.bucket === 'ar'
+        ) {
+            bowlerOrArCount++;
+        }
         roleCount[bestCand.bucket] = (roleCount[bestCand.bucket] ?? 0) + 1;
     }
 
@@ -666,7 +943,7 @@ export function chooseAiRetentions(params: {
     };
 }
 
-// ==================== SMART AI RTM STAGE 1 & STAGE 2 ====================
+// ==================== TACTICAL AI RTM STAGE 1 & STAGE 2 ====================
 export function evaluateAiRtmStage1(params: {
     team: TeamCode;
     player: Player;
@@ -686,6 +963,8 @@ export function evaluateAiRtmStage1(params: {
     const audit = auditSquad(rosterPlayers);
     const rating = Number(player.rating ?? 78);
     const bucket = getRoleBucket(player);
+    const coreRank = getCoreStarRank(team, player);
+    const isCoreStar = coreRank >= 0 || rating >= 86;
 
     const ev = evaluateFranchiseBid({
         team,
@@ -697,37 +976,66 @@ export function evaluateAiRtmStage1(params: {
         remainingPlayersCount,
     });
 
-    // Save the final RTM card for genuine starters, urgent missing roles, or clear bargains
-    const urgentNeed =
+    const fillsCriticalGap =
         (bucket === 'wk' && audit.wk === 0) ||
+        (bucket === 'spin' && audit.spin === 0) ||
         (bucket === 'ar' && audit.ar === 0) ||
+        (bucket === 'pace' && audit.pace < 2) ||
         (isCaptainCandidate(player) && audit.captains === 0);
 
-    if (rtmLeft === 1 && rating < 83 && !urgentNeed && currentBid > ev.maxValuation * 0.85) {
+    // Tactical RTM Conservation: never burn your final RTM card on a low-impact depth player
+    if (rtmLeft === 1 && !isCoreStar && !fillsCriticalGap && currentBid > ev.maxValuation * 0.8) {
+        return { useRtm: false, raiseTo: currentBid };
+    }
+    if (rtmLeft <= 2 && rating < 79 && !fillsCriticalGap) {
         return { useRtm: false, raiseTo: currentBid };
     }
 
-    // Rebuilding teams with 3+ RTM cards use them more proactively on ex-core stars
-    const loyaltyMult = rtmLeft >= 3 ? 1.16 : 1.1;
-    const rtmCap = Number((ev.maxValuation * loyaltyMult).toFixed(2));
+    // Rebuilding franchises with 3-5 RTMs attack ex-core stars decisively
+    const loyaltyMult =
+        isCoreStar && rtmLeft >= 3
+            ? 1.2
+            : isCoreStar
+                ? 1.15
+                : rtmLeft >= 3
+                    ? 1.12
+                    : 1.07;
+
+    const slotsAfter = Math.max(0, SQUAD_TARGET.minTotal - audit.total - 1);
+    const safePurse = Math.max(0, Number((purse - slotsAfter * 0.35).toFixed(2)));
+    const rtmCap = Number(Math.min(safePurse, ev.maxValuation * loyaltyMult).toFixed(2));
+
     if (ev.maxValuation <= 0 || currentBid > rtmCap) {
         return { useRtm: false, raiseTo: currentBid };
     }
 
-    // Tactical counter-offer: push 1-2 increments if comfortably inside valuation
-    const step1 = nextBidIncrement(currentBid);
-    const hiked1 = Number((currentBid + step1).toFixed(2));
-    const step2 = nextBidIncrement(hiked1);
-    const hiked2 = Number((hiked1 + step2).toFixed(2));
+    // Tactical Stage 1 Counter-Offer:
+    // Because the rival gets the final accept/yield verdict in Stage 2,
+    // if currentBid is way below true value, push 1-3 increments inside rtmCap
+    // so the rival either yields the star back OR overpays and bleeds purse.
+    let offer = Number(currentBid.toFixed(2));
+    const headroom = rtmCap - offer;
 
-    let raiseTo = Number(currentBid.toFixed(2));
-    if (rating >= 88 && hiked2 <= rtmCap && purse >= hiked2) {
-        raiseTo = hiked2;
-    } else if (hiked1 <= rtmCap && purse >= hiked1) {
-        raiseTo = hiked1;
+    const desiredSteps =
+        isCoreStar && headroom >= 3.0
+            ? 3
+            : headroom >= 1.75
+                ? 2
+                : headroom >= 0.75
+                    ? 1
+                    : 0;
+
+    for (let i = 0; i < desiredSteps; i++) {
+        const nextOffer = Number((offer + nextBidIncrement(offer)).toFixed(2));
+        // Never push past 92% of rtmCap so AI still wins at good value if rival yields
+        if (nextOffer <= Number((rtmCap * 0.92).toFixed(2)) && nextOffer <= safePurse) {
+            offer = nextOffer;
+        } else {
+            break;
+        }
     }
 
-    return { useRtm: true, raiseTo };
+    return { useRtm: true, raiseTo: offer };
 }
 
 export function evaluateAiRtmStage2(params: {
@@ -739,7 +1047,11 @@ export function evaluateAiRtmStage2(params: {
     remainingPlayersCount: number;
 }): { accept: boolean } {
     const { team, player, purse, rosterPlayers, counterPrice, remainingPlayersCount } = params;
-    if (purse < counterPrice) return { accept: false };
+    const audit = auditSquad(rosterPlayers);
+    const slotsAfter = Math.max(0, SQUAD_TARGET.minTotal - audit.total - 1);
+    const safePurse = Math.max(0, Number((purse - slotsAfter * 0.35).toFixed(2)));
+
+    if (safePurse < counterPrice) return { accept: false };
 
     const ev = evaluateFranchiseBid({
         team,
@@ -750,7 +1062,14 @@ export function evaluateAiRtmStage2(params: {
         currentBidder: null,
         remainingPlayersCount,
     });
-    return { accept: ev.maxValuation >= counterPrice };
+
+    // Only accept a rival's RTM hike if it fits true valuation (tiny 4% grace for marquee targets)
+    const maxAccept =
+        Number(player.rating ?? 80) >= 88
+            ? Number((ev.maxValuation * 1.04).toFixed(2))
+            : ev.maxValuation;
+
+    return { accept: maxAccept >= counterPrice };
 }
 
 function getTeamRosterPlayers(
@@ -829,13 +1148,14 @@ export function pickBestAiDecision(params: {
 
     if (!candidates.length) return null;
 
+    // Realistic 2-franchise bidding duel between top 2 interested war rooms
     const duelists = candidates.slice(0, 2);
-    const chosen = duelists.length === 2 && Math.random() < 0.4 ? duelists[1] : duelists[0];
+    const chosen = duelists.length === 2 && Math.random() < 0.38 ? duelists[1] : duelists[0];
 
     return { team: chosen.team, nextBid: chosen.nextBid, reason: chosen.reason };
 }
 
-// Instant fair-market resolution combining Human Shortlist Auto-Bids + AI Valuations + Smart AI RTM
+// Instant fair-market resolution combining Human Shortlist Auto-Bids + Smart AI + Tactical RTM
 export function simulateAiInstantResolution(params: {
     aiTeams: TeamCode[];
     player: Player;
@@ -960,7 +1280,8 @@ export function simulateAiInstantResolution(params: {
                 ? Number(rtmByTeam[prevTeam])
                 : Number(rt?.rtm ?? rt?.rtm_left ?? 0);
         const roster = getTeamRosterPlayers(prevTeam, roomPlayers, playersMap, retention);
-        const dec = evaluateAiRtmStage1({
+
+        const stage1 = evaluateAiRtmStage1({
             team: prevTeam,
             player,
             purse,
@@ -969,15 +1290,31 @@ export function simulateAiInstantResolution(params: {
             currentBid: price,
             remainingPlayersCount: remainingCount,
         });
-        if (dec.useRtm) {
+
+        if (!stage1.useRtm) {
+            return { winner, finalPrice: price, reason, usedRtm: false };
+        }
+
+        // Simulate Stage 2 response from the winning bidder against the tactical RTM hike
+        const winnerRt = roomTeams.find((x) => x.team === winner);
+        const winnerPurse = Number(winnerRt?.purse ?? 120);
+        const winnerCap = valByTeam.get(winner)?.maxVal ?? price;
+
+        if (stage1.raiseTo <= winnerCap && stage1.raiseTo <= winnerPurse) {
             return {
-                winner: prevTeam,
-                finalPrice: price,
-                reason: `${prevTeam} exercised Smart RTM`,
-                usedRtm: true,
+                winner,
+                finalPrice: stage1.raiseTo,
+                reason: `${winner} matched ${prevTeam}'s RTM hike`,
+                usedRtm: false,
             };
         }
-        return { winner, finalPrice: price, reason, usedRtm: false };
+
+        return {
+            winner: prevTeam,
+            finalPrice: stage1.raiseTo,
+            reason: `${prevTeam} won via tactical RTM`,
+            usedRtm: true,
+        };
     };
 
     if (!currentBidder) {
@@ -1031,7 +1368,7 @@ export function simulateAiInstantResolution(params: {
     );
 }
 
-// Simulate an entire skipped set dynamically using Human Shortlists + AI Valuations + Smart AI RTM
+// Simulate an entire skipped set dynamically using Human Shortlists + Smart AI + Tactical RTM
 export function simulateAiSetResolution(params: {
     aiTeams: TeamCode[];
     setPlayers: Player[];
