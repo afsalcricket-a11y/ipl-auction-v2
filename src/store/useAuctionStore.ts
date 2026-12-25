@@ -1,3 +1,4 @@
+
 import { create } from 'zustand';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { audio } from '../lib/audio';
@@ -91,6 +92,16 @@ const PLAN_SLABS: Partial<Record<RetentionPlanKey, number[]>> = {
 };
 
 const THEMES = ['dark', 'cyber', 'light', 'jersey'];
+const MEGA_PURSE_CAP = 120;
+const CARRYOVER_PURSE_CAP = 125;
+
+export function isCarryoverMiniAuction(room?: Room | null): boolean {
+    return Boolean(room && (room.name || '').toUpperCase().includes('2028'));
+}
+
+export function getRoomPurseCap(room?: Room | null): number {
+    return isCarryoverMiniAuction(room) ? CARRYOVER_PURSE_CAP : MEGA_PURSE_CAP;
+}
 
 export function normalizePlayerName(name?: string | null): string {
     return String(name ?? '')
@@ -1335,10 +1346,11 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
 
         getTeamPurse: (team) => {
             const rt = get().roomTeams.find((x) => x.team === team);
-            return Number(rt?.purse ?? 120);
+            return Number(rt?.purse ?? getRoomPurseCap(get().room));
         },
 
         getTeamRtm: (team) => {
+            if (isCarryoverMiniAuction(get().room)) return 0;
             return getTeamRtm(get().roomTeams, team, get().retention, getActivePlan(get().room, get().selectedRetPlan));
         },
 
@@ -1835,7 +1847,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     room: newCode,
                     room_code: newCode,
                     team,
-                    purse: 120,
+                    purse: MEGA_PURSE_CAP,
                     rtm: chosenMode === 'm2' ? 6 : 0,
                     rtm_left: chosenMode === 'm2' ? 6 : 0,
                     ret_done: chosenMode !== 'm2',
@@ -1972,7 +1984,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 // Smart AI release pass: trim overpriced low-rating bench depth to free purse for 2028
                 const keptByPid = new Map<string, { team: TeamCode; price: number }>();
                 const spendByTeam: Record<TeamCode, number> = {} as Record<TeamCode, number>;
-                const keptCountByTeam: Record<TeamCode, number> = {} as Record<TeamCode, number>;
 
                 for (const t of TEAMS) {
                     const prevList = payload.squads[t] ?? [];
@@ -1994,16 +2005,19 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                         }
                     }
                     spendByTeam[t] = Number(spent.toFixed(2));
-                    keptCountByTeam[t] = kept.length;
                 }
 
+                // Real-life Mini-Auction rules: +₹5 Cr purse boost (₹125 Cr cap) & RTM disabled
                 const teamRows = TEAMS.map((team) => ({
                     room: newCode,
                     room_code: newCode,
                     team,
-                    purse: Math.max(0, Number((120 - (spendByTeam[team] || 0)).toFixed(2))),
-                    rtm: Math.max(0, 6 - Math.min(6, keptCountByTeam[team] || 0)),
-                    rtm_left: Math.max(0, 6 - Math.min(6, keptCountByTeam[team] || 0)),
+                    purse: Math.max(
+                        0,
+                        Number((CARRYOVER_PURSE_CAP - (spendByTeam[team] || 0)).toFixed(2))
+                    ),
+                    rtm: 0,
+                    rtm_left: 0,
                     ret_done: false,
                 }));
                 const { error: teamErr } = await supabase.from('room_teams').insert(teamRows);
@@ -2056,7 +2070,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     room_code: newCode,
                     uid: 'system',
                     name: '2028 Carryover Desk',
-                    text: `2028 MINI-AUCTION LOADED from ${payload.roomName}! Pick your franchise, release any unwanted 2027 players in the Retention Desk to free purse, then start the 2028 auction.`,
+                    text: `2028 MINI-AUCTION LOADED from ${payload.roomName}! ₹125 Cr purse cap (+₹5 Cr boost) applied & RTM disabled. Release unwanted 2027 players in the Retention Desk to refund their full fee, then start the auction.`,
                     is_system: true,
                 });
 
@@ -2375,7 +2389,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 const pidStr = String(playerId);
                 const plan = getActivePlan(room, get().selectedRetPlan);
                 const orderKey = `${room.code}:${myTeam}`;
-                const isCarryoverRoom = (room.name || '').toUpperCase().includes('2028');
+                const isCarryoverRoom = isCarryoverMiniAuction(room);
+                const purseCap = getRoomPurseCap(room);
 
                 const dbRetainedSet = new Set<string>();
                 for (const rp of roomPlayers) {
@@ -2488,8 +2503,10 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     .filter((rp) => rp.team === myTeam && rp.status === 'sold' && !rp.is_retained)
                     .reduce((sum, rp) => sum + Number((rp.price ?? rp.sold_price) ?? 0), 0);
 
-                const newPurse = Math.max(0, Number((120 - totalSpent - soldSpend).toFixed(2)));
-                const newRtm = Math.max(0, 6 - Math.min(6, nextRetainedPids.length));
+                const newPurse = Math.max(0, Number((purseCap - totalSpent - soldSpend).toFixed(2)));
+                const newRtm = isCarryoverRoom
+                    ? 0
+                    : Math.max(0, 6 - Math.min(6, nextRetainedPids.length));
 
                 const { error: teamErr } = await supabase
                     .from('room_teams')
@@ -2549,10 +2566,11 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             const myTeam = get().getMyTeam();
             if (!room || !myTeam) return;
 
+            const isCarryover = isCarryoverMiniAuction(room);
             const retainedCount = roomPlayers.filter(
                 (rp) => rp.team === myTeam && (rp.is_retained || rp.status === 'retained')
             ).length;
-            const rtmLeft = Math.max(0, 6 - Math.min(6, retainedCount));
+            const rtmLeft = isCarryover ? 0 : Math.max(0, 6 - Math.min(6, retainedCount));
 
             await supabase
                 .from('room_teams')
@@ -2561,7 +2579,9 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 .eq('team', myTeam);
 
             get().pushToast(
-                `Confirmed ${retainedCount} retention(s) · ${rtmLeft} RTM card(s) ready!`,
+                isCarryover
+                    ? `Confirmed ${retainedCount} kept player(s) · RTM off for 2028 Mini-Auction`
+                    : `Confirmed ${retainedCount} retention(s) · ${rtmLeft} RTM card(s) ready!`,
                 'success'
             );
             await get().refreshRoom(room.code);
@@ -2583,6 +2603,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             set({ loading: true, error: null });
             try {
                 const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
+                const isCarryover = isCarryoverMiniAuction(room);
                 let workingRoomPlayers = [...roomPlayers];
 
                 // Lock any existing retained players as status='sold' in DB
@@ -2608,8 +2629,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             .map((m) => m.team as TeamCode)
                     );
 
-                    // Real-owner, recent-form AI Auto-Retention for all AI franchises before auction starts
-                    if (isAiRoom) {
+                    // Real-owner, recent-form AI Auto-Retention for Mega Auctions (skipped on 2028 Carryover)
+                    if (isAiRoom && !isCarryover) {
                         const takenPids = new Set<string>();
                         const takenNames = new Set<string>();
                         for (const rp of workingRoomPlayers) {
@@ -2735,20 +2756,27 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                         }
                     }
 
-                    // Lock all human teams' retention sheets + RTM cards
-                    await Promise.all(
-                        Array.from(humanTeams).map((t) => {
-                            const retCount = workingRoomPlayers.filter(
-                                (rp) => rp.team === t && (rp.is_retained || rp.status === 'retained')
-                            ).length;
-                            const rtmLeft = Math.max(0, 6 - Math.min(6, retCount));
-                            return supabase
-                                .from('room_teams')
-                                .update({ ret_done: true, rtm: rtmLeft, rtm_left: rtmLeft })
-                                .eq('room_code', room.code)
-                                .eq('team', t);
-                        })
-                    );
+                    // Lock retention sheets & RTM cards (RTM forced to 0 for 2028 Mini-Auction)
+                    if (isCarryover) {
+                        await supabase
+                            .from('room_teams')
+                            .update({ ret_done: true, rtm: 0, rtm_left: 0 })
+                            .eq('room_code', room.code);
+                    } else {
+                        await Promise.all(
+                            Array.from(humanTeams).map((t) => {
+                                const retCount = workingRoomPlayers.filter(
+                                    (rp) => rp.team === t && (rp.is_retained || rp.status === 'retained')
+                                ).length;
+                                const rtmLeft = Math.max(0, 6 - Math.min(6, retCount));
+                                return supabase
+                                    .from('room_teams')
+                                    .update({ ret_done: true, rtm: rtmLeft, rtm_left: rtmLeft })
+                                    .eq('room_code', room.code)
+                                    .eq('team', t);
+                            })
+                        );
+                    }
                 }
 
                 const firstRp = pickRandomNextPlayerFromActiveSet(
@@ -3379,7 +3407,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 currentBid: Number(room.bid || resolveBasePriceCr(curPlayer)),
                 currentBidder: room.bidder ?? null,
                 shortlistBids,
-                enableRtm: room.mode === 'm2' && isAiRoom,
+                enableRtm: room.mode === 'm2' && !isCarryoverMiniAuction(room) && isAiRoom,
                 totalPoolSize: roomPlayers.length,
                 roomCode: room.code,
             });
@@ -3463,7 +3491,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                         currentBidder: room.bidder ?? null,
                         remainingPoolAfterSet: remainingAfterSet,
                         shortlistByPid,
-                        enableRtm: room.mode === 'm2' && isAiRoom,
+                        enableRtm: room.mode === 'm2' && !isCarryoverMiniAuction(room) && isAiRoom,
                         totalPoolSize: roomPlayers.length,
                         roomCode: room.code,
                     });
@@ -3841,8 +3869,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             const soldPlayer = playersMap[soldPid];
             const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
 
-            // Check if Mega Retention RTM window should open (Human OR Smart AI prev franchise)
-            if (room.mode === 'm2' && !room.rtm_on && soldPlayer) {
+            // Check if Mega Retention RTM window should open (disabled in 2028 Carryover Mini-Auction)
+            if (room.mode === 'm2' && !isCarryoverMiniAuction(room) && !room.rtm_on && soldPlayer) {
                 const origTeam = (
                     soldPlayer.team26 ||
                     soldPlayer.cur_team ||
@@ -4438,13 +4466,14 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             const giveNames = offer.givePids.map((id) => playersMap[id]?.name || `#${id}`).join(', ');
             const getNames = offer.getPids.map((id) => playersMap[id]?.name || `#${id}`).join(', ');
             const cashDiff = Number((offer.giveCash - offer.getCash).toFixed(2));
+            const fallbackCap = getRoomPurseCap(room);
 
             // If both franchises are AI and both approved the deal, execute the real swap live!
             if (offer.bothAiApproved) {
                 const fromRt = roomTeams.find((x) => x.team === offer.fromTeam);
                 const toRt = roomTeams.find((x) => x.team === offer.toTeam);
-                const fromNewPurse = Number((Number(fromRt?.purse ?? 120) - cashDiff).toFixed(2));
-                const toNewPurse = Number((Number(toRt?.purse ?? 120) + cashDiff).toFixed(2));
+                const fromNewPurse = Number((Number(fromRt?.purse ?? fallbackCap) - cashDiff).toFixed(2));
+                const toNewPurse = Number((Number(toRt?.purse ?? fallbackCap) + cashDiff).toFixed(2));
                 if (fromNewPurse < 0 || toNewPurse < 0) return;
 
                 await Promise.all([
@@ -4559,11 +4588,12 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     ? trade.ask_players.map(String)
                     : [];
                 const cashDiff = Number(trade.cash_diff || 0); // >0 means fromTeam pays toTeam
+                const fallbackCap = getRoomPurseCap(room);
 
                 const fromRt = roomTeams.find((x) => x.team === fromTeam);
                 const toRt = roomTeams.find((x) => x.team === toTeam);
-                const fromNewPurse = Number((Number(fromRt?.purse ?? 120) - cashDiff).toFixed(2));
-                const toNewPurse = Number((Number(toRt?.purse ?? 120) + cashDiff).toFixed(2));
+                const fromNewPurse = Number((Number(fromRt?.purse ?? fallbackCap) - cashDiff).toFixed(2));
+                const toNewPurse = Number((Number(toRt?.purse ?? fallbackCap) + cashDiff).toFixed(2));
 
                 if (fromNewPurse < 0 || toNewPurse < 0) {
                     get().pushToast('Trade blocked: insufficient purse for cash transfer', 'error');

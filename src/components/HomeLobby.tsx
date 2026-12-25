@@ -40,7 +40,13 @@ import {
     readJoinCodeFromUrl,
     type PoolPreset,
 } from '../lib/squadAdvisor';
-import { getActivePlan, getCapHit, useAuctionStore } from '../store/useAuctionStore';
+import {
+    getActivePlan,
+    getCapHit,
+    getRoomPurseCap,
+    isCarryoverMiniAuction,
+    useAuctionStore,
+} from '../store/useAuctionStore';
 import {
     formatCr,
     TEAM_COLORS,
@@ -766,12 +772,13 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                 }}
                                 className="paddle-btn flex w-full items-center justify-center gap-2 py-2.5 text-xs disabled:opacity-40"
                             >
-                                CONTINUE SAVED 2027 SQUADS → 2028
+                                CONTINUE 2027 → 2028 (₹125 CR · NO RTM)
                             </button>
                         ) : (
                             <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
                                 Finish any auction and export its <b>2028 Carryover Code</b> (or paste
-                                a friend&apos;s code below) to load all 10 squads into a 2028 Mini-Auction.
+                                a friend&apos;s code below) to load all 10 squads into a 2028 Mini-Auction
+                                with a <b>+₹5 Cr purse boost (₹125 Cr cap)</b> and <b>RTM off</b>.
                             </p>
                         )}
 
@@ -862,6 +869,8 @@ export function LobbyScreen() {
     const activeError: string | null = localError || store.error || null;
     const activeMembers = members.filter((m) => !m.removed);
     const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
+    const isCarryover = isCarryoverMiniAuction(room);
+    const purseCap = getRoomPurseCap(room);
     const isHost = room.admin === uid;
     const myMember = activeMembers.find((m) => m.uid === uid);
     const claimedTeams = activeMembers
@@ -893,8 +902,11 @@ export function LobbyScreen() {
         }
     };
 
-    const modeBadgeLabel =
-        room.mode === 'm2' && isAiRoom
+    const modeBadgeLabel = isCarryover
+        ? isAiRoom
+            ? '2028 MINI-AUCTION + AI'
+            : '2028 MINI-AUCTION'
+        : room.mode === 'm2' && isAiRoom
             ? 'RETENTION + RTM + AI'
             : isAiRoom
                 ? 'HYBRID ONLINE + AI'
@@ -917,7 +929,8 @@ export function LobbyScreen() {
                                 {modeBadgeLabel}
                             </span>
                             <span className="font-mono text-[10px] text-slate-400">
-                                POOL: {roomPlayers.length} PLAYERS · TIMER: {room.bid_sec || 8}S
+                                CAP: ₹{purseCap} CR · POOL: {roomPlayers.length} PLAYERS · TIMER:{' '}
+                                {room.bid_sec || 8}S
                             </span>
                         </div>
                         <h2 className="font-broadcast mt-1 text-3xl leading-none font-bold text-white sm:text-4xl">
@@ -988,9 +1001,11 @@ export function LobbyScreen() {
                             </span>
                         </div>
                         <span className="font-mono text-[10px] text-cyan-300/80 uppercase">
-                            {room.mode === 'm2'
-                                ? 'AI AUTO-RETENTION + SMART RTM READY'
-                                : 'MID-AUCTION TAKEOVER ENABLED'}
+                            {isCarryover
+                                ? '₹125 CR CAP (+₹5 CR BOOST) · RTM OFF'
+                                : room.mode === 'm2'
+                                    ? 'AI AUTO-RETENTION + SMART RTM READY'
+                                    : 'MID-AUCTION TAKEOVER ENABLED'}
                         </span>
                     </div>
                 )}
@@ -1019,7 +1034,7 @@ export function LobbyScreen() {
                         const isMine = owner?.uid === uid;
                         const isAiControlled = isAiRoom && !owner;
                         const rt = roomTeams.find((x) => x.team === team);
-                        const purse = Number(rt?.purse ?? 120);
+                        const purse = Number(rt?.purse ?? purseCap);
                         const retainedCount = roomPlayers.filter(
                             (rp) => rp.team === team && (rp.is_retained || rp.status === 'retained')
                         ).length;
@@ -1088,7 +1103,9 @@ export function LobbyScreen() {
                                         {formatCr(purse)}
                                     </span>
                                     {retainedCount > 0 ? (
-                                        <span className="text-sky-300">{retainedCount} RET</span>
+                                        <span className="text-sky-300">
+                                            {retainedCount} {isCarryover ? 'KEPT' : 'RET'}
+                                        </span>
                                     ) : (
                                         <span className="truncate text-slate-400">
                                             {owner
@@ -1127,7 +1144,7 @@ export function LobbyScreen() {
                             className="hud-btn-secondary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs"
                         >
                             <Shield className="h-3.5 w-3.5 text-cyan-400" />
-                            Retention &amp; RTM Desk
+                            {isCarryover ? '2028 Release Desk' : 'Retention & RTM Desk'}
                         </button>
                     )}
 
@@ -1151,8 +1168,7 @@ export function LobbyScreen() {
                         >
                             <Play className="h-3.5 w-3.5 fill-current" />
                             {myMember?.team
-                                ? `START LIVE AUCTION (${humanCount} HUMAN${isAiRoom ? ` + ${aiCount} AI` : ''
-                                })`
+                                ? `${isCarryover ? 'START 2028 MINI-AUCTION' : 'START LIVE AUCTION'} (${humanCount} HUMAN${isAiRoom ? ` + ${aiCount} AI` : ''})`
                                 : 'CLAIM A FRANCHISE FIRST'}
                         </button>
                     ) : (
@@ -1201,7 +1217,8 @@ export function RetentionScreen({
     const myTeam = getMyTeam();
     const isHost = !room.admin || room.admin === uid;
     const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
-    const isCarryoverRoom = (room.name || '').toUpperCase().includes('2028');
+    const isCarryoverRoom = isCarryoverMiniAuction(room);
+    const purseCap = getRoomPurseCap(room);
     const retentionLocked = room.status !== 'lobby' && room.phase !== 'retention';
     const myRoomTeam = roomTeams.find((rt) => rt.team === myTeam);
     const plan = getActivePlan(room, selectedRetPlan);
@@ -1235,10 +1252,12 @@ export function RetentionScreen({
         if (!orderedPids.includes(pid)) retainedEntries.push(item);
     }
 
-    const currentPurse = Number(myRoomTeam?.purse ?? 120);
-    const spentOnRet = Math.max(0, Number((120 - currentPurse).toFixed(2)));
-    const pursePct = Math.max(0, Math.min(100, (currentPurse / 120) * 100));
-    const rtmRemaining = Math.max(0, 6 - Math.min(6, retainedEntries.length));
+    const currentPurse = Number(myRoomTeam?.purse ?? purseCap);
+    const spentOnRet = Math.max(0, Number((purseCap - currentPurse).toFixed(2)));
+    const pursePct = Math.max(0, Math.min(100, (currentPurse / purseCap) * 100));
+    const rtmRemaining = isCarryoverRoom
+        ? 0
+        : Math.max(0, 6 - Math.min(6, retainedEntries.length));
 
     const teamPool = useMemo(() => {
         const seenIds = new Set<string>();
@@ -1300,7 +1319,7 @@ export function RetentionScreen({
                         </h2>
                         <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
                             {isCarryoverRoom
-                                ? 'Review your 2027 squad below. Release any overpaid or unwanted players to free up purse before starting the 2028 Mini-Auction.'
+                                ? '₹125 Cr purse cap (+₹5 Cr boost) active & RTM disabled. Release any overpaid 2027 players below to refund their full fee before starting the 2028 Mini-Auction.'
                                 : `Retain any 0 to 6 players from your roster in order—remaining slots convert directly into live RTM cards.${isAiRoom
                                     ? ' Unclaimed AI franchises will automatically retain balanced cores when the auction starts.'
                                     : ' Start the auction anytime.'
@@ -1365,7 +1384,11 @@ export function RetentionScreen({
                 <div className="mt-4 grid grid-cols-1 gap-3 border-t border-white/10 pt-3 sm:grid-cols-12 sm:items-center">
                     <div className="sm:col-span-6">
                         <div className="mb-1 flex items-center justify-between font-mono text-[11px]">
-                            <span className="text-[var(--text-muted)]">AUCTION PURSE REMAINING</span>
+                            <span className="text-[var(--text-muted)]">
+                                {isCarryoverRoom
+                                    ? 'PURSE REMAINING (₹125 CR CAP)'
+                                    : 'AUCTION PURSE REMAINING'}
+                            </span>
                             <span className="tabular-nums font-black text-emerald-400">
                                 {formatCr(currentPurse)}{' '}
                                 <span className="text-[10px] font-normal text-slate-400">
@@ -1394,8 +1417,11 @@ export function RetentionScreen({
                             <span className="font-mono text-[10px] text-[var(--text-muted)]">
                                 RTM CARDS
                             </span>
-                            <span className="font-mono tabular-nums text-sm font-black text-amber-400">
-                                {rtmRemaining} READY
+                            <span
+                                className={`font-mono tabular-nums text-sm font-black ${isCarryoverRoom ? 'text-slate-400' : 'text-amber-400'
+                                    }`}
+                            >
+                                {isCarryoverRoom ? 'OFF (MINI)' : `${rtmRemaining} READY`}
                             </span>
                         </div>
                     </div>
@@ -1423,7 +1449,8 @@ export function RetentionScreen({
                 {isCarryoverRoom ? (
                     retainedEntries.length === 0 ? (
                         <div className="rounded-sm border border-white/10 bg-black/40 p-4 text-center font-mono text-xs text-slate-400">
-                            All players released — full ₹120 Cr purse ready for the 2028 Mini-Auction!
+                            All players released — full ₹125 Cr purse (+₹5 Cr boost) ready for the
+                            2028 Mini-Auction!
                         </div>
                     ) : (
                         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -1664,12 +1691,15 @@ export function RetentionScreen({
                             className="hud-btn-secondary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs"
                         >
                             <Lock className="h-3.5 w-3.5 text-cyan-400" />
-                            Lock My Sheet ({retainedEntries.length} Kept · {rtmRemaining} RTM)
+                            {isCarryoverRoom
+                                ? `Lock My Sheet (${retainedEntries.length} Kept · RTM Off)`
+                                : `Lock My Sheet (${retainedEntries.length} Kept · ${rtmRemaining} RTM)`}
                         </button>
                     ) : (
                         <span className="font-mono text-[11px] font-bold text-emerald-400">
-                            RETENTION SHEET CONFIRMED ({retainedEntries.length} KEPT · {rtmRemaining}{' '}
-                            RTM)
+                            {isCarryoverRoom
+                                ? `RETENTION SHEET CONFIRMED (${retainedEntries.length} KEPT · RTM OFF)`
+                                : `RETENTION SHEET CONFIRMED (${retainedEntries.length} KEPT · ${rtmRemaining} RTM)`}
                         </span>
                     )}
 
