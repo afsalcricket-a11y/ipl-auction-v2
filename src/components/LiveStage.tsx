@@ -11,6 +11,8 @@ import {
     Gavel,
     History,
     List,
+    Mic,
+    MicOff,
     Pause,
     Plane,
     Play,
@@ -29,6 +31,17 @@ import {
 } from 'lucide-react';
 import { audio } from '../lib/audio';
 import { haptics } from '../lib/haptics';
+import {
+    announceBid,
+    announceGoingOnce,
+    announceLot,
+    announceSold,
+    announceUnsold,
+    getVoiceEnabled,
+    isVoiceSupported,
+    setVoiceEnabled,
+    stopVoice,
+} from '../lib/voiceAuctioneer';
 import {
     computePlayerMarketGuide,
     getMarketScoutSignal,
@@ -379,6 +392,7 @@ export function LiveStage() {
     const toggleSound = useAuctionStore((s) => s.toggleSound);
 
     const [togglingPause, setTogglingPause] = useState(false);
+    const [voiceOn, setVoiceOn] = useState(() => getVoiceEnabled());
     const [scoutScore, setScoutScore] = useState(() => loadScoutScore(room?.code));
     const [lotPrediction, setLotPrediction] = useState<{
         pid: string;
@@ -430,6 +444,11 @@ export function LiveStage() {
         bidder: null,
         resPid: '',
     });
+    const voiceRef = useRef<{ cur: string; bidKey: string; resKey: string }>({
+        cur: '',
+        bidKey: '',
+        resKey: '',
+    });
 
     useEffect(() => {
         scoutScoreRef.current = scoutScore;
@@ -480,6 +499,64 @@ export function LiveStage() {
         prevLotStateRef.current = { cur: curStr, bidder: room.bidder ?? null, resPid: resPidStr };
     }, [room?.cur, room?.bidder, room?.res_pid, room?.res_kind, myTeam]);
 
+    // Live Voice Auctioneer announcements (auto-cancels stale speech on fast bids)
+    useEffect(() => {
+        if (!room || !voiceOn || !soundOn || room.status !== 'live') {
+            if (room?.status === 'paused' || room?.status === 'ended') stopVoice();
+            return;
+        }
+        const curStr = String(room.cur ?? '');
+        const prev = voiceRef.current;
+
+        if (curStr && curStr !== prev.cur) {
+            const pl = playersMap[curStr];
+            if (pl) announceLot(pl.name, resolveBasePriceCr(pl));
+            voiceRef.current.cur = curStr;
+            voiceRef.current.bidKey = '';
+        }
+
+        const bidKey = curStr && room.bidder ? `${curStr}:${room.bidder}:${room.bid}` : '';
+        if (bidKey && bidKey !== prev.bidKey && room.bidder) {
+            announceBid(TEAM_NAMES[room.bidder] || room.bidder, Number(room.bid || 0));
+            voiceRef.current.bidKey = bidKey;
+        }
+
+        const resKey = room.res_pid && room.res_kind ? `${room.res_kind}:${room.res_pid}` : '';
+        if (resKey && resKey !== prev.resKey) {
+            const rPl = playersMap[String(room.res_pid)];
+            if (rPl) {
+                if (room.res_kind === 'sold' && room.res_team) {
+                    const soldRow = useAuctionStore
+                        .getState()
+                        .roomPlayers.find((rp) => String(rp.pid) === String(room.res_pid));
+                    announceSold(
+                        rPl.name,
+                        TEAM_NAMES[room.res_team as TeamCode] || String(room.res_team),
+                        Number(room.res_price || 0),
+                        Boolean(soldRow?.is_rtm)
+                    );
+                } else if (room.res_kind === 'unsold') {
+                    announceUnsold(rPl.name);
+                }
+            }
+            voiceRef.current.resKey = resKey;
+        }
+    }, [
+        room?.cur,
+        room?.bid,
+        room?.bidder,
+        room?.status,
+        room?.res_pid,
+        room?.res_kind,
+        room?.res_price,
+        room?.res_team,
+        voiceOn,
+        soundOn,
+        playersMap,
+    ]);
+
+    useEffect(() => () => stopVoice(), []);
+
     // Sync Scout Prediction score when room changes
     useEffect(() => {
         if (room?.code) {
@@ -523,7 +600,7 @@ export function LiveStage() {
         );
     }, [room?.code, room?.res_pid, room?.res_kind, room?.res_price, lotPrediction, pushToast]);
 
-    // 60 FPS Countdown Loop + Urgent Haptics
+    // 60 FPS Countdown Loop + Urgent Haptics + Voice "Going once / Going twice"
     useEffect(() => {
         let rafId = 0;
 
@@ -598,6 +675,7 @@ export function LiveStage() {
                 if (lastTickSecRef.current !== sec) {
                     lastTickSecRef.current = sec;
                     if (st.soundOn) audio.tick(sec);
+                    if (st.soundOn && getVoiceEnabled()) announceGoingOnce(sec);
                     haptics.urgent();
                 }
             } else {
@@ -836,6 +914,20 @@ export function LiveStage() {
         [upcomingPoolPlayers, watchlist]
     );
 
+    // Rivalry Bidding-War detector (4+ consecutive bids traded between two franchises)
+    const rivalryWar = useMemo(() => {
+        if (lotBids.length < 4) return null;
+        const t1 = lotBids[0]?.team;
+        const t2 = lotBids[1]?.team;
+        if (!t1 || !t2 || t1 === t2) return null;
+        let streak = 0;
+        for (const b of lotBids) {
+            if (b.team === t1 || b.team === t2) streak++;
+            else break;
+        }
+        return streak >= 4 ? { teamA: t1, teamB: t2, streak } : null;
+    }, [lotBids]);
+
     if (!room) return null;
 
     const isPaused = room.status === 'paused';
@@ -867,6 +959,7 @@ export function LiveStage() {
         const nextMuted = soundOn;
         (audio as any).muted = nextMuted;
         (audio as any).enabled = !nextMuted;
+        if (nextMuted) stopVoice();
         toggleSound();
     };
 
@@ -1274,6 +1367,35 @@ export function LiveStage() {
                             <VolumeX className="h-3.5 w-3.5 text-rose-400" />
                         )}
                     </button>
+                    {isVoiceSupported() && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                haptics.tap();
+                                const next = !voiceOn;
+                                setVoiceOn(next);
+                                setVoiceEnabled(next);
+                                pushToast(
+                                    next ? 'Voice Auctioneer ON' : 'Voice Auctioneer muted',
+                                    'info'
+                                );
+                            }}
+                            title={
+                                voiceOn ? 'Mute Voice Auctioneer' : 'Enable Live Voice Auctioneer'
+                            }
+                            className={`hud-btn-secondary inline-flex items-center gap-1 px-2 py-1.5 font-mono text-[9px] font-black uppercase ${voiceOn
+                                ? 'border-[#f5c542]/60 bg-[#f5c542]/15 text-[#ffe07d]'
+                                : 'text-slate-300'
+                                }`}
+                        >
+                            {voiceOn ? (
+                                <Mic className="h-3.5 w-3.5 text-[#f5c542]" />
+                            ) : (
+                                <MicOff className="h-3.5 w-3.5 text-slate-400" />
+                            )}
+                            <span className="hidden sm:inline">VOICE</span>
+                        </button>
+                    )}
                     <MastheadUtilityControls />
                 </div>
 
@@ -1531,6 +1653,19 @@ export function LiveStage() {
                             </button>
                         )}
                     </div>
+                </div>
+            )}
+
+            {/* RIVALRY BIDDING-WAR FLASH BANNER */}
+            {player && rivalryWar && (
+                <div className="ipl-panel-accent war-pulse flex items-center justify-between gap-2 border-rose-500/70 bg-gradient-to-r from-rose-950/90 via-[#1f1208]/90 to-amber-950/90 px-3 py-1.5 font-mono text-[10px] font-black">
+                    <span className="inline-flex items-center gap-1.5 text-rose-300 uppercase">
+                        <Flame className="h-3.5 w-3.5 text-[#f5c542]" />
+                        RIVALRY BIDDING WAR: {rivalryWar.teamA} vs {rivalryWar.teamB}
+                    </span>
+                    <span className="rounded-sm bg-[#f5c542] px-2 py-0.5 text-[9px] text-[#041024]">
+                        {rivalryWar.streak} CONSECUTIVE BIDS
+                    </span>
                 </div>
             )}
 
