@@ -14,6 +14,7 @@ import {
     simulateAiSetResolution,
     type ShortlistBidEntry,
 } from '../lib/aiBrain';
+import type { CarryoverSeasonPayload } from '../lib/postAuctionEngine';
 import { buildPresetPool, type PoolPreset } from '../lib/squadAdvisor';
 import * as transportLib from '../lib/transport';
 import {
@@ -902,6 +903,10 @@ export interface AuctionStore {
     unsubscribeRoom: () => void;
 
     createRoom: (opts?: CreateRoomInput) => Promise<void>;
+    createCarryoverRoom: (
+        payload: CarryoverSeasonPayload,
+        opts?: { roomName?: string; bidSec?: number; aiEnabled?: boolean }
+    ) => Promise<void>;
     joinRoom: (codeArg?: string) => Promise<void>;
     leaveRoom: () => Promise<void>;
     dismissSavedRoom: () => void;
@@ -1914,6 +1919,173 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             }
         },
 
+        createCarryoverRoom: async (payload, opts) => {
+            const state = get();
+            const cleanName = ((((state.myName || state.playerName) || state.name) || '')).trim();
+            if (!cleanName) throw new Error('Please enter your manager name first');
+
+            const isAi = opts?.aiEnabled ?? true;
+            const chosenBidSec = Number((opts?.bidSec || state.bidSec) || 8);
+            const chosenRoomName = (opts?.roomName || 'TATA IPL 2028 MINI-AUCTION').trim();
+
+            set({ loading: true, error: null });
+            try {
+                let catalog = get().players;
+                if (!catalog.length) {
+                    const { uniquePlayers, fullMap } = await loadNormalizedCatalog();
+                    catalog = uniquePlayers;
+                    set({ players: uniquePlayers, allPlayers: uniquePlayers, playersMap: fullMap });
+                }
+                const pMap = get().playersMap;
+                const newCode = generateRoomCode();
+
+                const { data: roomRow, error: roomErr } = await supabase
+                    .from('rooms')
+                    .insert({
+                        code: newCode,
+                        name: chosenRoomName,
+                        title: chosenRoomName,
+                        admin: state.uid,
+                        mode: 'm2',
+                        ret_plan: state.selectedRetPlan,
+                        ai_enabled: isAi,
+                        late_join: true,
+                        bid_sec: chosenBidSec,
+                        status: 'lobby',
+                        phase: 'retention',
+                        cur: null,
+                        cur_player: null,
+                        bid: 0,
+                        cur_bid: 0,
+                        bidder: null,
+                        cur_team: null,
+                        ends_at: null,
+                        bid_end: null,
+                    })
+                    .select()
+                    .single();
+
+                if (roomErr || !roomRow) {
+                    throw new Error(roomErr?.message || 'Failed to create 2028 Mini-Auction room');
+                }
+
+                // Smart AI release pass: trim overpriced low-rating bench depth to free purse for 2028
+                const keptByPid = new Map<string, { team: TeamCode; price: number }>();
+                const spendByTeam: Record<TeamCode, number> = {} as Record<TeamCode, number>;
+                const keptCountByTeam: Record<TeamCode, number> = {} as Record<TeamCode, number>;
+
+                for (const t of TEAMS) {
+                    const prevList = payload.squads[t] ?? [];
+                    const kept: { pid: string; price: number }[] = [];
+
+                    for (const item of prevList) {
+                        const pl = pMap[String(item.pid)];
+                        const rating = Number(pl?.rating ?? 78);
+                        const isOverpaid = item.price >= 8 && rating < 81;
+                        if (isOverpaid && prevList.length > 10) continue;
+                        kept.push({ pid: String(item.pid), price: Number(item.price || 0.5) });
+                    }
+
+                    let spent = 0;
+                    for (const k of kept) {
+                        if (!keptByPid.has(k.pid)) {
+                            keptByPid.set(k.pid, { team: t, price: k.price });
+                            spent += k.price;
+                        }
+                    }
+                    spendByTeam[t] = Number(spent.toFixed(2));
+                    keptCountByTeam[t] = kept.length;
+                }
+
+                const teamRows = TEAMS.map((team) => ({
+                    room: newCode,
+                    room_code: newCode,
+                    team,
+                    purse: Math.max(0, Number((120 - (spendByTeam[team] || 0)).toFixed(2))),
+                    rtm: Math.max(0, 6 - Math.min(6, keptCountByTeam[team] || 0)),
+                    rtm_left: Math.max(0, 6 - Math.min(6, keptCountByTeam[team] || 0)),
+                    ret_done: false,
+                }));
+                const { error: teamErr } = await supabase.from('room_teams').insert(teamRows);
+                if (teamErr) throw new Error(`room_teams: ${teamErr.message}`);
+
+                const seenIds = new Set<string>();
+                const seenNames = new Set<string>();
+                const deduped = catalog.filter((p) => {
+                    const k = String(p.id);
+                    const nKey = normalizePlayerName(p.name);
+                    if (!k || seenIds.has(k) || (nKey && seenNames.has(nKey))) return false;
+                    seenIds.add(k);
+                    if (nKey) seenNames.add(nKey);
+                    return true;
+                });
+
+                const shuffledCatalog = shufflePlayersWithinSets(deduped);
+                const rpRows = shuffledCatalog.map((p, idx) => {
+                    const pidStr = String(p.id);
+                    const kept = keptByPid.get(pidStr);
+                    return {
+                        room: newCode,
+                        room_code: newCode,
+                        pid: p.id,
+                        player_id: pidStr,
+                        team: kept ? kept.team : null,
+                        price: kept ? kept.price : 0,
+                        sold_price: kept ? kept.price : 0,
+                        status: kept ? 'sold' : 'pending',
+                        is_retained: Boolean(kept),
+                        is_rtm: false,
+                        set_no: resolveSetNumber(p),
+                        order_no: idx + 1,
+                    };
+                });
+                const { error: rpErr } = await supabase.from('room_players').insert(rpRows);
+                if (rpErr) throw new Error(`room_players: ${rpErr.message}`);
+
+                const { error: memErr } = await supabase.from('room_members').insert({
+                    room_code: newCode,
+                    uid: state.uid,
+                    name: cleanName,
+                    team: null,
+                    is_admin: true,
+                    removed: false,
+                });
+                if (memErr) throw new Error(`room_members: ${memErr.message}`);
+
+                await supabase.from('room_chat').insert({
+                    room_code: newCode,
+                    uid: 'system',
+                    name: '2028 Carryover Desk',
+                    text: `2028 MINI-AUCTION LOADED from ${payload.roomName}! Pick your franchise, release any unwanted 2027 players in the Retention Desk to free purse, then start the 2028 auction.`,
+                    is_system: true,
+                });
+
+                try {
+                    localStorage.setItem('ipl_room_code', newCode);
+                } catch {
+                    // ignore
+                }
+
+                activeRoomGuard = newCode;
+                hydratedShortlistKey = '';
+                set({
+                    code: newCode,
+                    savedRoomCode: newCode,
+                    pausedLeftMs: 0,
+                    lotBids: [],
+                    passedTeams: [],
+                    roomShortlists: [],
+                });
+                await get().refreshRoom(newCode);
+                get().subscribeRoom(newCode);
+            } catch (err: any) {
+                set({ error: err?.message || 'Failed to launch 2028 Mini-Auction' });
+                throw err;
+            } finally {
+                set({ loading: false });
+            }
+        },
+
         joinRoom: async (codeArg) => {
             const state = get();
             const cleanName = ((((state.myName || state.playerName) || state.name) || '')).trim();
@@ -2203,6 +2375,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 const pidStr = String(playerId);
                 const plan = getActivePlan(room, get().selectedRetPlan);
                 const orderKey = `${room.code}:${myTeam}`;
+                const isCarryoverRoom = (room.name || '').toUpperCase().includes('2028');
 
                 const dbRetainedSet = new Set<string>();
                 for (const rp of roomPlayers) {
@@ -2254,8 +2427,12 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                         return;
                     }
 
-                    if (prevOrdered.length >= 6) {
+                    if (!isCarryoverRoom && prevOrdered.length >= 6) {
                         get().pushToast('Maximum 6 retentions allowed per franchise', 'warn');
+                        return;
+                    }
+                    if (isCarryoverRoom && prevOrdered.length >= 25) {
+                        get().pushToast('Maximum 25 squad slots allowed per franchise', 'warn');
                         return;
                     }
 
@@ -2268,13 +2445,15 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 for (let idx = 0; idx < nextRetainedPids.length; idx++) {
                     const rPid = nextRetainedPids[idx];
                     const pl = playersMap[rPid];
-                    const slabCost = getCapHit(plan, idx, pl);
-                    totalSpent += slabCost;
-                    slotCostMap[rPid] = slabCost;
-
                     const existingRow = roomPlayers.find(
                         (rp) => String(rp.pid) === rPid || String(rp.player_id) === rPid
                     );
+                    const slabCost =
+                        isCarryoverRoom && existingRow && Number(existingRow.price || 0) > 0
+                            ? Number(existingRow.price)
+                            : getCapHit(plan, idx, pl);
+                    totalSpent += slabCost;
+                    slotCostMap[rPid] = slabCost;
 
                     // Write status: 'sold' + is_retained: true so retained players NEVER appear as pending
                     const payload = {
@@ -2310,7 +2489,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     .reduce((sum, rp) => sum + Number((rp.price ?? rp.sold_price) ?? 0), 0);
 
                 const newPurse = Math.max(0, Number((120 - totalSpent - soldSpend).toFixed(2)));
-                const newRtm = Math.max(0, 6 - nextRetainedPids.length);
+                const newRtm = Math.max(0, 6 - Math.min(6, nextRetainedPids.length));
 
                 const { error: teamErr } = await supabase
                     .from('room_teams')
@@ -2373,7 +2552,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             const retainedCount = roomPlayers.filter(
                 (rp) => rp.team === myTeam && (rp.is_retained || rp.status === 'retained')
             ).length;
-            const rtmLeft = Math.max(0, 6 - retainedCount);
+            const rtmLeft = Math.max(0, 6 - Math.min(6, retainedCount));
 
             await supabase
                 .from('room_teams')
@@ -2562,7 +2741,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             const retCount = workingRoomPlayers.filter(
                                 (rp) => rp.team === t && (rp.is_retained || rp.status === 'retained')
                             ).length;
-                            const rtmLeft = Math.max(0, 6 - retCount);
+                            const rtmLeft = Math.max(0, 6 - Math.min(6, retCount));
                             return supabase
                                 .from('room_teams')
                                 .update({ ret_done: true, rtm: rtmLeft, rtm_left: rtmLeft })

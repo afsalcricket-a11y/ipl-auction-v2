@@ -35,7 +35,15 @@ import {
     loadShortlistSnapshot,
     persistShortlistSnapshot,
 } from '../lib/scoutIntel';
-import { buildSquadAdvice } from '../lib/squadAdvisor';
+import {
+    buildSquadAdvice,
+    getPlayerTacticalTags,
+    loadScoutScore,
+    PREDICTION_BANDS,
+    resolveActualBand,
+    saveScoutScore,
+    type PredictionBand,
+} from '../lib/squadAdvisor';
 import {
     getActivePlan,
     getSquad,
@@ -371,6 +379,11 @@ export function LiveStage() {
     const toggleSound = useAuctionStore((s) => s.toggleSound);
 
     const [togglingPause, setTogglingPause] = useState(false);
+    const [scoutScore, setScoutScore] = useState(() => loadScoutScore(room?.code));
+    const [lotPrediction, setLotPrediction] = useState<{
+        pid: string;
+        band: PredictionBand;
+    } | null>(null);
     const [skippingLot, setSkippingLot] = useState(false);
     const [skippingSet, setSkippingSet] = useState(false);
     const [proxyInput, setProxyInput] = useState('');
@@ -407,6 +420,7 @@ export function LiveStage() {
     const progressBarRef = useRef<HTMLDivElement>(null);
     const resBarRef = useRef<HTMLDivElement>(null);
     const rtmSecRef = useRef<HTMLSpanElement>(null);
+    const scoutScoreRef = useRef(scoutScore);
 
     const lastKeyRef = useRef('');
     const lastShownMsRef = useRef(0);
@@ -416,6 +430,10 @@ export function LiveStage() {
         bidder: null,
         resPid: '',
     });
+
+    useEffect(() => {
+        scoutScoreRef.current = scoutScore;
+    }, [scoutScore]);
 
     // Hydrate saved shortlist from localStorage once if store shortlist is empty
     useEffect(() => {
@@ -461,6 +479,49 @@ export function LiveStage() {
 
         prevLotStateRef.current = { cur: curStr, bidder: room.bidder ?? null, resPid: resPidStr };
     }, [room?.cur, room?.bidder, room?.res_pid, room?.res_kind, myTeam]);
+
+    // Sync Scout Prediction score when room changes
+    useEffect(() => {
+        if (room?.code) {
+            setScoutScore(loadScoutScore(room.code));
+        }
+        setLotPrediction(null);
+    }, [room?.code]);
+
+    // Clear stale prediction if a different player comes on the block
+    useEffect(() => {
+        if (room?.cur && lotPrediction && String(room.cur) !== lotPrediction.pid) {
+            setLotPrediction(null);
+        }
+    }, [room?.cur, lotPrediction]);
+
+    // Auto-score passed-player Scout Price Prediction when the hammer drops
+    useEffect(() => {
+        if (!room?.code || !room.res_pid || !room.res_kind || !lotPrediction) return;
+        if (String(room.res_pid) !== lotPrediction.pid) return;
+
+        const actual = resolveActualBand(room.res_kind, room.res_price);
+        const hit = actual === lotPrediction.band;
+        const prevScore = scoutScoreRef.current;
+        const nextStreak = hit ? prevScore.streak + 1 : 0;
+        const earned = hit ? (nextStreak >= 3 ? 15 : 10) : 0;
+        const updated = {
+            points: prevScore.points + earned,
+            hits: prevScore.hits + (hit ? 1 : 0),
+            total: prevScore.total + 1,
+            streak: nextStreak,
+            bestStreak: Math.max(prevScore.bestStreak, nextStreak),
+        };
+        setScoutScore(updated);
+        saveScoutScore(room.code, updated);
+        setLotPrediction(null);
+        pushToast(
+            hit
+                ? `SCOUT HIT! +${earned} PTS${nextStreak >= 2 ? ` (${nextStreak}x Streak!)` : ''}`
+                : `Scout miss — final band was ${PREDICTION_BANDS.find((b) => b.key === actual)?.label}`,
+            hit ? 'success' : 'info'
+        );
+    }, [room?.code, room?.res_pid, room?.res_kind, room?.res_price, lotPrediction, pushToast]);
 
     // 60 FPS Countdown Loop + Urgent Haptics
     useEffect(() => {
@@ -809,7 +870,7 @@ export function LiveStage() {
         toggleSound();
     };
 
-    // ==================== AUCTION ENDED + PHASE 3 FINALE STUDIO + ACCELERATED ROUND ====================
+    // ==================== AUCTION ENDED + PHASE 3/4 FINALE STUDIO + ACCELERATED ROUND ====================
     if (room.status === 'ended') {
         const toggleUnsoldSelection = (pidStr: string) => {
             setSelectedUnsoldIds((prev) =>
@@ -825,8 +886,9 @@ export function LiveStage() {
                         AUCTION <span className="text-[#f5c542]">CONCLUDED</span>
                     </div>
                     <p className="mx-auto max-w-md text-xs text-[var(--text-muted)]">
-                        All sets are complete. Build your Pitch Playing XI, download your PNG Squad
-                        Poster, view Auction Awards, or simulate the full IPL Playoff Bracket.
+                        All sets are complete. Build your Pitch Playing XI, watch a Ball-by-Ball
+                        Match Thriller, check Auction Awards, or carry your squads into a 2028
+                        Mini-Auction.
                     </p>
                     <div className="flex flex-wrap justify-center gap-2">
                         <button
@@ -838,6 +900,28 @@ export function LiveStage() {
                             className="paddle-btn px-6 py-3 text-xs"
                         >
                             PITCH XI · POSTER · PLAYOFFS
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                audio.click();
+                                setFinaleHub({ open: true, tab: 'thriller' });
+                            }}
+                            className="hud-btn-secondary inline-flex items-center gap-1.5 border-rose-400/55 px-5 py-3 text-xs text-rose-300"
+                        >
+                            <Flame className="h-3.5 w-3.5" />
+                            MATCH THRILLER
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                audio.click();
+                                setFinaleHub({ open: true, tab: 'carryover' });
+                            }}
+                            className="hud-btn-secondary inline-flex items-center gap-1.5 border-cyan-400/55 px-5 py-3 text-xs text-cyan-300"
+                        >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            2028 CARRYOVER
                         </button>
                         <button
                             type="button"
@@ -1073,6 +1157,11 @@ export function LiveStage() {
     const myCounts = myTeam
         ? getTeamCounts(roomPlayers, playersMap, myTeam, retention)
         : null;
+    const myRosterPlayers = myTeam
+        ? getSquad(roomPlayers, myTeam, playersMap, retention)
+            .map((x) => x.player)
+            .filter((p): p is Player => Boolean(p))
+        : [];
     const isPlayerOs = Boolean(
         player &&
         (Boolean(player.is_overseas) ||
@@ -1081,7 +1170,10 @@ export function LiveStage() {
     const squadFull = Boolean(myCounts && myCounts.total >= 25);
     const osFull = Boolean(isPlayerOs && myCounts && myCounts.os >= 8);
     const hasPassed = Boolean(myTeam && passedTeams.includes(myTeam));
-    const squadAdvice = myTeam && myCounts ? buildSquadAdvice(myCounts, myPurse) : null;
+    const squadAdvice =
+        myTeam && myCounts
+            ? buildSquadAdvice(myCounts, myPurse, myRosterPlayers, myTeam)
+            : null;
 
     const passDisabled =
         !player ||
@@ -1145,7 +1237,7 @@ export function LiveStage() {
     const origRtm = origTeam ? getTeamRtm(roomTeams, origTeam, retention, activePlan) : 0;
 
     return (
-        <div className="mx-auto max-w-6xl space-y-2 pb-40 sm:space-y-2.5 sm:pb-36">
+        <div className="mx-auto max-w-6xl space-y-2 pb-44 sm:space-y-2.5 sm:pb-40">
             {/* LIVE FLOATING REACTIONS LAYER */}
             <LiveReactionsOverlay reactions={reactions} />
 
@@ -1160,8 +1252,8 @@ export function LiveStage() {
                     </span>
                     <span
                         className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[9px] font-black sm:px-2 sm:text-[10px] ${isPaused
-                                ? 'border-[#f5c542]/60 bg-[#f5c542]/20 text-[#f5c542]'
-                                : 'border-rose-500/40 bg-rose-600/20 text-rose-300'
+                            ? 'border-[#f5c542]/60 bg-[#f5c542]/20 text-[#f5c542]'
+                            : 'border-rose-500/40 bg-rose-600/20 text-rose-300'
                             }`}
                     >
                         <span
@@ -1279,7 +1371,7 @@ export function LiveStage() {
                             audio.click();
                             setFinaleHub({ open: true, tab: 'pitch' });
                         }}
-                        title="Open Pitch Playing XI Builder, PNG Poster, Auction Awards & Playoff Simulator"
+                        title="Open Pitch Playing XI, Match Thriller, Auction Awards, Playoffs & 2028 Carryover"
                         className="hud-btn-secondary inline-flex items-center gap-1 border-[#f5c542]/45 px-2 py-1.5 text-[10px] text-[#f5c542]"
                     >
                         <Trophy className="h-3 w-3" />
@@ -1306,8 +1398,8 @@ export function LiveStage() {
                                 }
                             }}
                             className={`hud-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] disabled:opacity-50 ${isPaused
-                                    ? 'border-emerald-400/60 bg-emerald-950/50 text-emerald-300'
-                                    : 'border-[#f5c542]/50 text-[#f5c542]'
+                                ? 'border-emerald-400/60 bg-emerald-950/50 text-emerald-300'
+                                : 'border-[#f5c542]/50 text-[#f5c542]'
                                 }`}
                         >
                             {isPaused ? (
@@ -1641,6 +1733,14 @@ export function LiveStage() {
                                                     <span className="ipl-skew-right bg-[#f5c542] px-2.5 py-0.5 font-mono text-[10px] font-black tracking-wide text-[#041024] uppercase sm:px-3 sm:text-[11px]">
                                                         {player.role}
                                                     </span>
+                                                    {getPlayerTacticalTags(player).map((tag) => (
+                                                        <span
+                                                            key={tag}
+                                                            className="rounded-sm border border-[#00b8ff]/50 bg-[#00b8ff]/15 px-1.5 py-0.5 font-mono text-[9px] font-black text-[#7dd3fc] uppercase"
+                                                        >
+                                                            {tag}
+                                                        </span>
+                                                    ))}
                                                     {isPlayerOs && (
                                                         <Plane
                                                             className="h-3.5 w-3.5 text-white sm:h-4 sm:w-4"
@@ -2044,16 +2144,63 @@ export function LiveStage() {
                 </div>
             )}
 
-            {/* CLEAN FIXED BOTTOM BIDDING CONSOLE + MOBILE DRAWER TOGGLES */}
+            {/* CLEAN FIXED BOTTOM BIDDING CONSOLE + PASSED-PLAYER SCOUT MINI-GAME + MOBILE DRAWER TOGGLES */}
             <div className="fixed right-0 bottom-0 left-0 z-30 border-t border-[#3898ff]/40 bg-[#040d21]/96 px-2.5 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
+                {player && room.status === 'live' && !room.rtm_on && (hasPassed || !myTeam) && (
+                    <div className="mx-auto mb-1.5 flex max-w-6xl flex-wrap items-center justify-between gap-1.5 rounded-sm border border-[#f5c542]/45 bg-[#241c08]/95 px-2.5 py-1 font-mono text-[10px]">
+                        <span className="font-black text-[#ffe07d]">
+                            SCOUT PREDICT ({scoutScore.points} PTS
+                            {scoutScore.streak >= 2 ? ` · 🔥${scoutScore.streak}x` : ''}):
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                            {PREDICTION_BANDS.map((b) => {
+                                const picked =
+                                    lotPrediction?.pid === curPidStr && lotPrediction.band === b.key;
+                                return (
+                                    <button
+                                        key={b.key}
+                                        type="button"
+                                        onClick={() => {
+                                            audio.click();
+                                            haptics.tap();
+                                            setLotPrediction({ pid: curPidStr, band: b.key });
+                                        }}
+                                        className={`rounded-sm border px-2 py-0.5 text-[9px] font-black transition ${picked
+                                            ? 'border-[#f5c542] bg-[#f5c542] text-[#041024]'
+                                            : 'border-white/15 bg-[#040d21] text-slate-200 hover:border-[#f5c542]'
+                                            }`}
+                                    >
+                                        {b.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+
                 <div className="mx-auto mb-1.5 flex max-w-6xl items-center justify-between gap-2 rounded-sm border border-[#3898ff]/25 bg-[#07183b]/90 px-2.5 py-1 font-mono text-[10px]">
                     {squadAdvice && myTeam ? (
                         <span className="truncate font-bold text-slate-200">
                             <span className="text-[#00b8ff]">NEED:</span>{' '}
                             {squadAdvice.needs.length > 0
                                 ? squadAdvice.needs.slice(0, 2).join(' · ')
-                                : 'BALANCED XI'}{' '}
+                                : 'BALANCED XI'}
+                            {squadAdvice.tacticalNeeds.length > 0 && (
+                                <span className="text-[#f5c542]">
+                                    {' '}
+                                    · TACTIC: {squadAdvice.tacticalNeeds[0]}
+                                </span>
+                            )}
                             <span className="hidden text-slate-300 sm:inline">
+                                {squadAdvice.homeFit ? (
+                                    <>
+                                        {' '}
+                                        · HOME{' '}
+                                        <b className="text-emerald-300">
+                                            {squadAdvice.homeFit.fitPct}%
+                                        </b>
+                                    </>
+                                ) : null}{' '}
                                 · OS LEFT: <b className="text-white">{squadAdvice.osLeft}</b> ·
                                 SAFE:{' '}
                                 <b className="text-[#f5c542]">{formatCr(squadAdvice.safeMax)}</b>
@@ -2061,7 +2208,7 @@ export function LiveStage() {
                         </span>
                     ) : (
                         <span className="truncate font-bold text-slate-300">
-                            SPECTATOR VIEW
+                            SPECTATOR VIEW · SCOUT {scoutScore.points} PTS
                         </span>
                     )}
 

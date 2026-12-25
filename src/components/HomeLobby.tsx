@@ -28,6 +28,11 @@ import {
 } from 'lucide-react';
 import { audio } from '../lib/audio';
 import {
+    clearCarryoverSnapshot,
+    decodeCarryoverCode,
+    loadCarryoverSnapshot,
+} from '../lib/postAuctionEngine';
+import {
     buildInviteLink,
     buildWhatsAppShareUrl,
     clearJoinCodeFromUrl,
@@ -92,6 +97,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
     const [bidSec, setBidSec] = useState(8);
     const [inviteCode, setInviteCode] = useState<string>(() => readJoinCodeFromUrl());
     const [joinCode, setJoinCode] = useState<string>(() => readJoinCodeFromUrl());
+    const [savedCarryover, setSavedCarryover] = useState(() => loadCarryoverSnapshot());
+    const [carryInput, setCarryInput] = useState('');
     const [busy, setBusy] = useState(false);
     const [localError, setLocalError] = useState<string | null>(null);
 
@@ -194,7 +201,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                         <p className="max-w-xl text-xs leading-relaxed text-[var(--text-muted)]">
                             Live franchise war-room built on official mega-auction purse ceilings,
                             quick Mini/Blitz presets, proxy auto-bidding, RTM match rules, and
-                            accelerated unsold rounds.
+                            2028 mini-auction carryover.
                         </p>
                     </div>
 
@@ -572,7 +579,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                     </button>
                 </section>
 
-                {/* RIGHT COLUMN: JOIN ROOM, REJOIN & SOLO ARENAS (5 COLS) */}
+                {/* RIGHT COLUMN: JOIN ROOM, REJOIN, SOLO ARENAS & 2028 CARRYOVER (5 COLS) */}
                 <aside className="space-y-4 lg:col-span-5">
                     {/* JOIN LIVE ROOM TERMINAL */}
                     <div className="hud-panel hud-chamfer space-y-3 p-4">
@@ -708,6 +715,104 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                             </div>
                             <ArrowRight className="h-4 w-4 text-amber-400" />
                         </button>
+                    </div>
+
+                    {/* 2027 -> 2028 MINI-AUCTION CARRYOVER */}
+                    <div className="hud-panel hud-chamfer space-y-2.5 p-4">
+                        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                            <span className="flex items-center gap-1.5 text-xs font-black tracking-widest text-cyan-300 uppercase">
+                                <Flame className="h-4 w-4 text-amber-400" />
+                                2028 Mini-Auction Carryover
+                            </span>
+                            {savedCarryover && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        clearCarryoverSnapshot();
+                                        setSavedCarryover(null);
+                                    }}
+                                    className="font-mono text-[9px] text-slate-400 hover:text-rose-300"
+                                >
+                                    CLEAR
+                                </button>
+                            )}
+                        </div>
+
+                        {savedCarryover ? (
+                            <button
+                                type="button"
+                                disabled={!localName.trim() || isLoading}
+                                onClick={async () => {
+                                    const cleanName = localName.trim();
+                                    if (!cleanName) {
+                                        setLocalError('Enter your Franchise Manager name first.');
+                                        return;
+                                    }
+                                    setLocalError(null);
+                                    setBusy(true);
+                                    try {
+                                        audio.click();
+                                        syncFormToStore(cleanName);
+                                        await store.createCarryoverRoom(savedCarryover, {
+                                            roomName: 'TATA IPL 2028 MINI-AUCTION',
+                                            bidSec,
+                                            aiEnabled: true,
+                                        });
+                                    } catch (err: any) {
+                                        setLocalError(err?.message || 'Failed to launch 2028 Mini-Auction');
+                                    } finally {
+                                        setBusy(false);
+                                    }
+                                }}
+                                className="paddle-btn flex w-full items-center justify-center gap-2 py-2.5 text-xs disabled:opacity-40"
+                            >
+                                CONTINUE SAVED 2027 SQUADS → 2028
+                            </button>
+                        ) : (
+                            <p className="text-[10px] leading-relaxed text-[var(--text-muted)]">
+                                Finish any auction and export its <b>2028 Carryover Code</b> (or paste
+                                a friend&apos;s code below) to load all 10 squads into a 2028 Mini-Auction.
+                            </p>
+                        )}
+
+                        <div className="flex gap-1.5">
+                            <input
+                                type="text"
+                                value={carryInput}
+                                onChange={(e) => setCarryInput(e.target.value)}
+                                placeholder="Paste IPL28-... code"
+                                className="min-w-0 flex-1 rounded-sm border border-white/15 bg-black/55 px-2.5 py-1.5 font-mono text-[10px] text-amber-200 outline-none focus:border-cyan-400"
+                            />
+                            <button
+                                type="button"
+                                disabled={!localName.trim() || !carryInput.trim() || isLoading}
+                                onClick={async () => {
+                                    const parsed = decodeCarryoverCode(carryInput);
+                                    if (!parsed) {
+                                        setLocalError('Invalid IPL28 carryover code.');
+                                        return;
+                                    }
+                                    setLocalError(null);
+                                    setBusy(true);
+                                    try {
+                                        audio.click();
+                                        syncFormToStore(localName.trim());
+                                        await store.createCarryoverRoom(parsed, {
+                                            roomName: 'TATA IPL 2028 MINI-AUCTION',
+                                            bidSec,
+                                            aiEnabled: true,
+                                        });
+                                    } catch (err: any) {
+                                        setLocalError(err?.message || 'Failed to launch 2028 Mini-Auction');
+                                    } finally {
+                                        setBusy(false);
+                                    }
+                                }}
+                                className="hud-btn-secondary shrink-0 px-3 py-1.5 font-mono text-[10px] text-cyan-300 disabled:opacity-40"
+                            >
+                                LOAD
+                            </button>
+                        </div>
                     </div>
 
                     {/* OFFICIAL RULEBOOK PLATE */}
@@ -1061,7 +1166,7 @@ export function LobbyScreen() {
     );
 }
 
-// ==================== 3. RETENTION & RTM WAR-ROOM (UNRESTRICTED 0–6 SLOTS) ====================
+// ==================== 3. RETENTION & 2028 RELEASE WAR-ROOM ====================
 export function RetentionScreen({
     onBackToLobby,
 }: {
@@ -1096,6 +1201,7 @@ export function RetentionScreen({
     const myTeam = getMyTeam();
     const isHost = !room.admin || room.admin === uid;
     const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
+    const isCarryoverRoom = (room.name || '').toUpperCase().includes('2028');
     const retentionLocked = room.status !== 'lobby' && room.phase !== 'retention';
     const myRoomTeam = roomTeams.find((rt) => rt.team === myTeam);
     const plan = getActivePlan(room, selectedRetPlan);
@@ -1132,14 +1238,14 @@ export function RetentionScreen({
     const currentPurse = Number(myRoomTeam?.purse ?? 120);
     const spentOnRet = Math.max(0, Number((120 - currentPurse).toFixed(2)));
     const pursePct = Math.max(0, Math.min(100, (currentPurse / 120) * 100));
-    const rtmRemaining = Math.max(0, 6 - retainedEntries.length);
+    const rtmRemaining = Math.max(0, 6 - Math.min(6, retainedEntries.length));
 
     const teamPool = useMemo(() => {
         const seenIds = new Set<string>();
         const seenNames = new Set<string>();
         const q = query.trim().toLowerCase();
 
-        return playersList.filter((p: Player) => {
+        const filtered = playersList.filter((p: Player) => {
             const key = String(p.id);
             const normName = (p.name || '').trim().toLowerCase();
             if (!key || !normName || seenIds.has(key) || seenNames.has(normName)) {
@@ -1149,12 +1255,25 @@ export function RetentionScreen({
             seenNames.add(normName);
 
             const prev = p.prev_team || p.team26 || p.cur_team;
-            const matchesTeam = !prev || prev === myTeam;
+            const matchesTeam = isCarryoverRoom
+                ? retainedIdSet.has(key) || !prev || prev === myTeam
+                : !prev || prev === myTeam;
             const matchesSearch = !q || normName.includes(q);
             const matchesRole = matchesRoleFilter(p.role, roleFilter);
             return matchesTeam && matchesSearch && matchesRole;
         });
-    }, [playersList, myTeam, query, roleFilter]);
+
+        if (isCarryoverRoom) {
+            filtered.sort(
+                (a, b) =>
+                    Number(retainedIdSet.has(String(b.id))) -
+                    Number(retainedIdSet.has(String(a.id))) ||
+                    Number(b.rating ?? 78) - Number(a.rating ?? 78)
+            );
+        }
+
+        return filtered;
+    }, [playersList, myTeam, query, roleFilter, isCarryoverRoom, retainedIdSet]);
 
     return (
         <div className="mx-auto max-w-5xl space-y-4 px-3 py-4 pb-14">
@@ -1171,52 +1290,57 @@ export function RetentionScreen({
                                 </span>
                             )}
                             <span className="font-mono text-[10px] font-black tracking-widest text-cyan-300 uppercase">
-                                FRANCHISE RETENTION &amp; RTM DESK
+                                {isCarryoverRoom
+                                    ? '2028 MINI-AUCTION RELEASE & RETENTION DESK'
+                                    : 'FRANCHISE RETENTION & RTM DESK'}
                             </span>
                         </div>
                         <h2 className="font-broadcast mt-1 text-3xl leading-none font-bold text-white">
                             {myTeam ? TEAM_NAMES[myTeam] : 'SPECTATOR VIEW'}
                         </h2>
                         <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
-                            Retain any 0 to 6 players from your roster in order—remaining slots
-                            convert directly into live RTM cards.
-                            {isAiRoom
-                                ? ' Unclaimed AI franchises will automatically retain balanced cores when the auction starts.'
-                                : ' Start the auction anytime.'}
+                            {isCarryoverRoom
+                                ? 'Review your 2027 squad below. Release any overpaid or unwanted players to free up purse before starting the 2028 Mini-Auction.'
+                                : `Retain any 0 to 6 players from your roster in order—remaining slots convert directly into live RTM cards.${isAiRoom
+                                    ? ' Unclaimed AI franchises will automatically retain balanced cores when the auction starts.'
+                                    : ' Start the auction anytime.'
+                                }`}
                         </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex rounded-sm border border-white/15 bg-black/55 p-0.5 font-mono text-[10px] font-black">
-                            <button
-                                type="button"
-                                disabled={retentionLocked}
-                                onClick={() => {
-                                    audio.click();
-                                    setSelectedRetPlan('18_14_11');
-                                }}
-                                className={`rounded-sm px-2.5 py-1.5 transition disabled:opacity-40 ${plan.key === '18_14_11'
-                                    ? 'bg-amber-400 text-slate-950'
-                                    : 'text-slate-300 hover:text-white'
-                                    }`}
-                            >
-                                18·14·11
-                            </button>
-                            <button
-                                type="button"
-                                disabled={retentionLocked}
-                                onClick={() => {
-                                    audio.click();
-                                    setSelectedRetPlan('18_14_8');
-                                }}
-                                className={`rounded-sm px-2.5 py-1.5 transition disabled:opacity-40 ${plan.key === '18_14_8'
-                                    ? 'bg-amber-400 text-slate-950'
-                                    : 'text-slate-300 hover:text-white'
-                                    }`}
-                            >
-                                18·14·8
-                            </button>
-                        </div>
+                        {!isCarryoverRoom && (
+                            <div className="flex rounded-sm border border-white/15 bg-black/55 p-0.5 font-mono text-[10px] font-black">
+                                <button
+                                    type="button"
+                                    disabled={retentionLocked}
+                                    onClick={() => {
+                                        audio.click();
+                                        setSelectedRetPlan('18_14_11');
+                                    }}
+                                    className={`rounded-sm px-2.5 py-1.5 transition disabled:opacity-40 ${plan.key === '18_14_11'
+                                        ? 'bg-amber-400 text-slate-950'
+                                        : 'text-slate-300 hover:text-white'
+                                        }`}
+                                >
+                                    18·14·11
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={retentionLocked}
+                                    onClick={() => {
+                                        audio.click();
+                                        setSelectedRetPlan('18_14_8');
+                                    }}
+                                    className={`rounded-sm px-2.5 py-1.5 transition disabled:opacity-40 ${plan.key === '18_14_8'
+                                        ? 'bg-amber-400 text-slate-950'
+                                        : 'text-slate-300 hover:text-white'
+                                        }`}
+                                >
+                                    18·14·8
+                                </button>
+                            </div>
+                        )}
 
                         {onBackToLobby && (
                             <button
@@ -1260,10 +1384,10 @@ export function RetentionScreen({
                     <div className="grid grid-cols-2 gap-2 sm:col-span-6">
                         <div className="hud-tile flex items-center justify-between px-3 py-2">
                             <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                                RETAINED
+                                {isCarryoverRoom ? 'KEPT SQUAD' : 'RETAINED'}
                             </span>
                             <span className="font-mono tabular-nums text-sm font-black text-white">
-                                {retainedEntries.length} / 6
+                                {retainedEntries.length} / {isCarryoverRoom ? 25 : 6}
                             </span>
                         </div>
                         <div className="hud-tile flex items-center justify-between px-3 py-2">
@@ -1287,66 +1411,116 @@ export function RetentionScreen({
             <div className="hud-panel p-4">
                 <div className="mb-2.5 flex items-center justify-between">
                     <span className="text-[11px] font-black tracking-widest text-cyan-300 uppercase">
-                        Sequential Retention Board ({activeSlabs.join(' · ')} Cr)
+                        {isCarryoverRoom
+                            ? `2027 Carryover Roster (${retainedEntries.length} Kept)`
+                            : `Sequential Retention Board (${activeSlabs.join(' · ')} Cr)`}
                     </span>
                     <span className="font-mono text-[10px] text-slate-400">
-                        CLICK × ON ANY FILLED SLOT TO RELEASE
+                        CLICK × TO RELEASE &amp; REFUND PURSE
                     </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-                    {activeSlabs.map((slabPrice, idx) => {
-                        const filled = retainedEntries[idx];
-                        const isNextSlot = idx === retainedEntries.length;
-
-                        return (
-                            <div
-                                key={idx}
-                                className={`relative rounded-sm border p-2.5 transition ${filled
-                                    ? 'border-emerald-400/70 bg-emerald-950/35'
-                                    : isNextSlot
-                                        ? 'border-amber-400/80 bg-amber-950/25'
-                                        : 'border-white/10 bg-black/40'
-                                    }`}
-                            >
-                                <div className="flex items-center justify-between font-mono text-[10px] font-black">
-                                    <span className={filled ? 'text-emerald-300' : 'text-amber-300'}>
-                                        S{idx + 1} · ₹{filled ? filled.cost : slabPrice}CR
-                                    </span>
-                                    {filled && myTeam && !retentionLocked ? (
-                                        <button
-                                            type="button"
-                                            disabled={busyPid !== null}
-                                            onClick={async () => {
-                                                setBusyPid(filled.pid);
-                                                try {
-                                                    audio.click();
-                                                    await store.toggleRetention?.(filled.pid);
-                                                } finally {
-                                                    setBusyPid(null);
-                                                }
-                                            }}
-                                            className="rounded-sm bg-black/50 p-0.5 text-slate-300 hover:text-rose-400"
-                                            title="Release retention"
-                                        >
-                                            <X className="h-3 w-3" />
-                                        </button>
-                                    ) : (
-                                        <span className="text-[9px] text-slate-400">
-                                            {isNextSlot ? 'NEXT' : 'RTM'}
+                {isCarryoverRoom ? (
+                    retainedEntries.length === 0 ? (
+                        <div className="rounded-sm border border-white/10 bg-black/40 p-4 text-center font-mono text-xs text-slate-400">
+                            All players released — full ₹120 Cr purse ready for the 2028 Mini-Auction!
+                        </div>
+                    ) : (
+                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                            {retainedEntries.map((entry, idx) => (
+                                <div
+                                    key={entry.pid}
+                                    className="relative rounded-sm border border-emerald-400/70 bg-emerald-950/35 p-2.5 transition"
+                                >
+                                    <div className="flex items-center justify-between font-mono text-[10px] font-black">
+                                        <span className="text-emerald-300">
+                                            #{idx + 1} · {formatCr(entry.cost)}
                                         </span>
-                                    )}
+                                        {myTeam && !retentionLocked && (
+                                            <button
+                                                type="button"
+                                                disabled={busyPid !== null}
+                                                onClick={async () => {
+                                                    setBusyPid(entry.pid);
+                                                    try {
+                                                        audio.click();
+                                                        await store.toggleRetention?.(entry.pid);
+                                                    } finally {
+                                                        setBusyPid(null);
+                                                    }
+                                                }}
+                                                className="rounded-sm bg-black/50 p-0.5 text-slate-300 hover:text-rose-400"
+                                                title="Release to 2028 pool"
+                                            >
+                                                <X className="h-3 w-3" />
+                                            </button>
+                                        )}
+                                    </div>
+                                    <div className="mt-1.5 truncate text-xs font-extrabold text-white">
+                                        {entry.name}
+                                    </div>
+                                    <div className="truncate font-mono text-[9px] text-[var(--text-muted)] uppercase">
+                                        {entry.role}
+                                    </div>
                                 </div>
-                                <div className="mt-1.5 truncate text-xs font-extrabold text-white">
-                                    {filled ? filled.name : 'Open Slot'}
+                            ))}
+                        </div>
+                    )
+                ) : (
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                        {activeSlabs.map((slabPrice, idx) => {
+                            const filled = retainedEntries[idx];
+                            const isNextSlot = idx === retainedEntries.length;
+
+                            return (
+                                <div
+                                    key={idx}
+                                    className={`relative rounded-sm border p-2.5 transition ${filled
+                                        ? 'border-emerald-400/70 bg-emerald-950/35'
+                                        : isNextSlot
+                                            ? 'border-amber-400/80 bg-amber-950/25'
+                                            : 'border-white/10 bg-black/40'
+                                        }`}
+                                >
+                                    <div className="flex items-center justify-between font-mono text-[10px] font-black">
+                                        <span className={filled ? 'text-emerald-300' : 'text-amber-300'}>
+                                            S{idx + 1} · ₹{filled ? filled.cost : slabPrice}CR
+                                        </span>
+                                        {filled && myTeam && !retentionLocked ? (
+                                            <button
+                                                type="button"
+                                                disabled={busyPid !== null}
+                                                onClick={async () => {
+                                                    setBusyPid(filled.pid);
+                                                    try {
+                                                        audio.click();
+                                                        await store.toggleRetention?.(filled.pid);
+                                                    } finally {
+                                                        setBusyPid(null);
+                                                    }
+                                                }}
+                                                className="rounded-sm bg-black/50 p-0.5 text-slate-300 hover:text-rose-400"
+                                                title="Release retention"
+                                            >
+                                                <X className="h-3 w-3" />
+                                            </button>
+                                        ) : (
+                                            <span className="text-[9px] text-slate-400">
+                                                {isNextSlot ? 'NEXT' : 'RTM'}
+                                            </span>
+                                        )}
+                                    </div>
+                                    <div className="mt-1.5 truncate text-xs font-extrabold text-white">
+                                        {filled ? filled.name : 'Open Slot'}
+                                    </div>
+                                    <div className="truncate font-mono text-[9px] text-[var(--text-muted)] uppercase">
+                                        {filled ? filled.role : 'Converts to RTM'}
+                                    </div>
                                 </div>
-                                <div className="truncate font-mono text-[9px] text-[var(--text-muted)] uppercase">
-                                    {filled ? filled.role : 'Converts to RTM'}
-                                </div>
-                            </div>
-                        );
-                    })}
-                </div>
+                            );
+                        })}
+                    </div>
+                )}
             </div>
 
             <div className="hud-panel space-y-3 p-4">
@@ -1431,10 +1605,10 @@ export function RetentionScreen({
                                     <div className="mt-0.5 font-mono text-[10px] text-[var(--text-muted)]">
                                         {p.role} • {p.country} •{' '}
                                         {isRetained
-                                            ? `LOCKED IN SLOT ${slotIdx + 1} (${formatCr(slabCost)})`
-                                            : `SLOT ${Math.min(6, retainedEntries.length + 1)} COST: ${formatCr(
-                                                slabCost
-                                            )}`}
+                                            ? isCarryoverRoom
+                                                ? `KEPT (${formatCr(slabCost)})`
+                                                : `LOCKED IN SLOT ${slotIdx + 1} (${formatCr(slabCost)})`
+                                            : `COST: ${formatCr(slabCost)}`}
                                     </div>
                                 </div>
 
@@ -1452,7 +1626,9 @@ export function RetentionScreen({
                                             }
                                         }}
                                         className={`shrink-0 rounded-sm px-3.5 py-1.5 font-mono text-[11px] font-black uppercase transition disabled:opacity-40 ${isRetained
-                                            ? 'bg-emerald-500 text-slate-950'
+                                            ? isCarryoverRoom
+                                                ? 'bg-rose-500/90 text-white hover:bg-rose-500'
+                                                : 'bg-emerald-500 text-slate-950'
                                             : cannotRetain
                                                 ? 'border border-white/10 bg-black/50 text-slate-400'
                                                 : 'border border-cyan-400/60 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/25'
@@ -1461,7 +1637,9 @@ export function RetentionScreen({
                                         {busyPid === pidStr
                                             ? 'SYNC...'
                                             : isRetained
-                                                ? 'RETAINED'
+                                                ? isCarryoverRoom
+                                                    ? 'RELEASE'
+                                                    : 'RETAINED'
                                                 : retentionLocked
                                                     ? 'LOCKED'
                                                     : isSold
@@ -1486,11 +1664,11 @@ export function RetentionScreen({
                             className="hud-btn-secondary inline-flex items-center gap-1.5 px-4 py-2.5 text-xs"
                         >
                             <Lock className="h-3.5 w-3.5 text-cyan-400" />
-                            Lock My Sheet ({retainedEntries.length} Ret · {rtmRemaining} RTM)
+                            Lock My Sheet ({retainedEntries.length} Kept · {rtmRemaining} RTM)
                         </button>
                     ) : (
                         <span className="font-mono text-[11px] font-bold text-emerald-400">
-                            RETENTION SHEET CONFIRMED ({retainedEntries.length} RET · {rtmRemaining}{' '}
+                            RETENTION SHEET CONFIRMED ({retainedEntries.length} KEPT · {rtmRemaining}{' '}
                             RTM)
                         </span>
                     )}
@@ -1514,7 +1692,11 @@ export function RetentionScreen({
                             className="paddle-btn inline-flex items-center gap-2 px-6 py-2.5 text-xs"
                         >
                             <Play className="h-3.5 w-3.5 fill-current" />
-                            {starting ? 'LAUNCHING AUCTION FLOOR...' : 'START LIVE AUCTION NOW'}
+                            {starting
+                                ? 'LAUNCHING AUCTION FLOOR...'
+                                : isCarryoverRoom
+                                    ? 'START 2028 MINI-AUCTION'
+                                    : 'START LIVE AUCTION NOW'}
                         </button>
                     )}
                 </div>
