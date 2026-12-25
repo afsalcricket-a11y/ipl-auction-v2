@@ -7,13 +7,9 @@ import {
     CheckCircle2,
     Clock,
     Filter,
-    Gavel,
     MessageSquare,
     Search,
     Send,
-    Shield,
-    Sparkles,
-    X,
     XCircle,
 } from 'lucide-react';
 import { audio } from '../lib/audio';
@@ -26,7 +22,6 @@ import {
 import {
     formatCr,
     TEAM_COLORS,
-    TEAM_NAMES,
     TEAMS,
     type FeedFilter,
     type Player,
@@ -145,9 +140,9 @@ export function ChatPanel() {
     };
 
     return (
-        <div className="ipl-panel-accent flex flex-col overflow-hidden">
+        <div className="ipl-panel-accent flex h-full min-h-[70dvh] flex-col overflow-hidden">
             {/* HEADER + VIEW FILTER */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 bg-[#07193c] px-3.5 py-2.5">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 bg-[#07193c] px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
                     <MessageSquare className="h-4 w-4 text-[#00b8ff]" />
                     <div>
@@ -191,8 +186,8 @@ export function ChatPanel() {
                 </div>
             </div>
 
-            {/* MESSAGE STREAM */}
-            <div className="max-h-[380px] min-h-[240px] space-y-2.5 overflow-y-auto bg-[#040d21]/70 p-3">
+            {/* FULL-HEIGHT MESSAGE STREAM */}
+            <div className="min-h-[48dvh] flex-1 space-y-2.5 overflow-y-auto bg-[#040d21]/70 p-3">
                 {filteredMessages.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-12 text-center">
                         <MessageSquare className="mb-2 h-7 w-7 text-slate-500" />
@@ -305,7 +300,7 @@ export function ChatPanel() {
             </div>
 
             {/* QUICK-CHAT BAR */}
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[#3898ff]/20 bg-[#051230] px-3 py-1.5">
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto no-scrollbar border-t border-[#3898ff]/20 bg-[#051230] px-3 py-1.5">
                 {QUICK_CHATS.map((preset) => (
                     <button
                         key={preset}
@@ -325,7 +320,7 @@ export function ChatPanel() {
                     e.preventDefault();
                     void handleSend();
                 }}
-                className="flex items-center gap-2 border-t border-[#3898ff]/30 bg-[#07193c] p-2.5"
+                className="flex shrink-0 items-center gap-2 border-t border-[#3898ff]/30 bg-[#07193c] p-2.5"
             >
                 <input
                     type="text"
@@ -472,13 +467,13 @@ export function FeedPanel() {
                 </div>
             </div>
 
-            <div className="max-h-[420px] divide-y divide-[#3898ff]/15 overflow-y-auto p-2.5">
+            <div className="divide-y divide-[#3898ff]/15 p-2.5">
                 {visible.length === 0 ? (
                     <div className="py-10 text-center font-mono text-xs text-slate-400">
                         No auction events match this filter yet.
                     </div>
                 ) : (
-                    visible.slice(0, 100).map((it) => (
+                    visible.slice(0, 120).map((it) => (
                         <div
                             key={it.id}
                             className="flex items-center justify-between gap-2.5 px-1.5 py-2"
@@ -539,6 +534,7 @@ export function TradesPanel() {
 
     const getMyTeam = useAuctionStore((s) => s.getMyTeam);
     const getTeamPurse = useAuctionStore((s) => s.getTeamPurse);
+    const getAiTeams = useAuctionStore((s) => s.getAiTeams);
     const isHost = useAuctionStore((s) => s.isHost);
     const isTeamAi = useAuctionStore((s) => s.isTeamAi);
     const setTradeDraft = useAuctionStore((s) => s.setTradeDraft);
@@ -547,15 +543,18 @@ export function TradesPanel() {
     const respondTrade = useAuctionStore((s) => s.respondTrade);
     const respondTradeTeam = useAuctionStore((s) => s.respondTradeTeam);
     const finalizeTradeHost = useAuctionStore((s) => s.finalizeTradeHost);
+    const triggerAiAutoTrade = useAuctionStore((s) => s.triggerAiAutoTrade);
 
     const [subTab, setSubTab] = useState<'create' | 'inbox'>('create');
     const [mySearch, setMySearch] = useState('');
     const [partnerSearch, setPartnerSearch] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [scanningAi, setScanningAi] = useState(false);
     const [actionId, setActionId] = useState<string | null>(null);
 
     const myTeam = getMyTeam();
     const hostFlag = isHost();
+    const hasAiTeams = getAiTeams().length > 0;
     const partnerTeam = (tradeDraft.toTeam || tradeDraft.to || '') as TeamCode | '';
 
     const mySquad = useMemo(
@@ -688,7 +687,7 @@ export function TradesPanel() {
 
     return (
         <div className="ipl-panel-accent overflow-hidden">
-            {/* TOP HEADER + MODE TABS */}
+            {/* TOP HEADER + AI TRADE SCANNER + MODE TABS */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3898ff]/30 bg-[#07193c] px-3.5 py-2.5">
                 <div className="flex items-center gap-2">
                     <ArrowLeftRight className="h-4 w-4 text-[#f5c542]" />
@@ -697,43 +696,67 @@ export function TradesPanel() {
                             FRANCHISE TRADE WINDOW
                         </div>
                         <div className="font-mono text-[10px] text-slate-400">
-                            Multi-Player + Cash Swaps · Auto-Checks 25 Squad &amp; 8 OS Limits
+                            Multi-Player + Cash Swaps · Smart AI Evaluation &amp; Auto-Offers
                         </div>
                     </div>
                 </div>
 
-                <div className="flex rounded-sm border border-[#3898ff]/35 bg-[#040d21] p-0.5 font-mono text-[10px] font-black">
-                    <button
-                        type="button"
-                        onClick={() => {
-                            audio.click();
-                            setSubTab('create');
-                        }}
-                        className={`rounded-sm px-2.5 py-1 uppercase transition ${subTab === 'create'
-                                ? 'bg-[#f5c542] text-[#041024]'
-                                : 'text-slate-300 hover:text-white'
-                            }`}
-                    >
-                        Build Trade
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            audio.click();
-                            setSubTab('inbox');
-                        }}
-                        className={`relative rounded-sm px-2.5 py-1 uppercase transition ${subTab === 'inbox'
-                                ? 'bg-[#00b8ff] text-[#041024]'
-                                : 'text-slate-300 hover:text-white'
-                            }`}
-                    >
-                        Deals ({trades.length})
-                        {actionableCount > 0 && (
-                            <span className="ml-1 rounded-full bg-rose-500 px-1.5 text-[9px] text-white">
-                                {actionableCount}
-                            </span>
-                        )}
-                    </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                    {hasAiTeams && room.status !== 'lobby' && (
+                        <button
+                            type="button"
+                            disabled={scanningAi}
+                            onClick={async () => {
+                                setScanningAi(true);
+                                try {
+                                    audio.click();
+                                    await triggerAiAutoTrade(false);
+                                    setSubTab('inbox');
+                                } finally {
+                                    setScanningAi(false);
+                                }
+                            }}
+                            title="Ask AI franchises to scan squad gaps and pitch a realistic trade offer"
+                            className="hud-btn-secondary inline-flex items-center gap-1 border-cyan-400/50 px-2.5 py-1.5 font-mono text-[10px] text-cyan-300 disabled:opacity-40"
+                        >
+                            <Bot className="h-3.5 w-3.5" />
+                            {scanningAi ? 'SCANNING...' : 'AI TRADE OFFERS'}
+                        </button>
+                    )}
+
+                    <div className="flex rounded-sm border border-[#3898ff]/35 bg-[#040d21] p-0.5 font-mono text-[10px] font-black">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                audio.click();
+                                setSubTab('create');
+                            }}
+                            className={`rounded-sm px-2.5 py-1 uppercase transition ${subTab === 'create'
+                                    ? 'bg-[#f5c542] text-[#041024]'
+                                    : 'text-slate-300 hover:text-white'
+                                }`}
+                        >
+                            Build Trade
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                audio.click();
+                                setSubTab('inbox');
+                            }}
+                            className={`relative rounded-sm px-2.5 py-1 uppercase transition ${subTab === 'inbox'
+                                    ? 'bg-[#00b8ff] text-[#041024]'
+                                    : 'text-slate-300 hover:text-white'
+                                }`}
+                        >
+                            Deals ({trades.length})
+                            {actionableCount > 0 && (
+                                <span className="ml-1 rounded-full bg-rose-500 px-1.5 text-[9px] text-white">
+                                    {actionableCount}
+                                </span>
+                            )}
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -754,7 +777,7 @@ export function TradesPanel() {
                                     {partnerTeam && (
                                         <span className="text-[#f5c542]">
                                             TRADING WITH {partnerTeam}
-                                            {isTeamAi(partnerTeam) ? ' (AI · HOST APPROVES)' : ''}
+                                            {isTeamAi(partnerTeam) ? ' (AI · EVALUATES FAIRNESS)' : ''}
                                         </span>
                                     )}
                                 </div>
@@ -833,7 +856,7 @@ export function TradesPanel() {
                                                 />
                                             </div>
 
-                                            <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+                                            <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">
                                                 {filteredMySquad.length === 0 ? (
                                                     <div className="py-4 text-center font-mono text-[10px] text-slate-500">
                                                         No players in {myTeam} squad yet
@@ -941,7 +964,7 @@ export function TradesPanel() {
                                                 />
                                             </div>
 
-                                            <div className="max-h-44 space-y-1 overflow-y-auto pr-0.5">
+                                            <div className="max-h-52 space-y-1 overflow-y-auto pr-0.5">
                                                 {filteredPartnerSquad.length === 0 ? (
                                                     <div className="py-4 text-center font-mono text-[10px] text-slate-500">
                                                         No players in {partnerTeam} squad yet
@@ -1088,7 +1111,7 @@ export function TradesPanel() {
                                             {submitting
                                                 ? 'SENDING PROPOSAL...'
                                                 : isTeamAi(partnerTeam)
-                                                    ? `SEND AI TRADE TO HOST (${myTeam} ⇄ ${partnerTeam})`
+                                                    ? `OFFER TRADE TO ${partnerTeam} (AI EVALUATES)`
                                                     : `PROPOSE TRADE TO ${partnerTeam}`}
                                         </button>
                                     </div>
@@ -1099,10 +1122,11 @@ export function TradesPanel() {
                 </div>
             ) : (
                 /* TRADES INBOX & APPROVAL DESK */
-                <div className="max-h-[460px] space-y-2.5 overflow-y-auto p-3.5">
+                <div className="space-y-2.5 p-3.5">
                     {trades.length === 0 ? (
                         <div className="py-10 text-center font-mono text-xs text-slate-400">
-                            No trade proposals yet. Switch to <b>Build Trade</b> to propose a swap!
+                            No trade proposals yet. Switch to <b>Build Trade</b> or tap{' '}
+                            <b>AI Trade Offers</b>!
                         </div>
                     ) : (
                         trades.map((t: any) => {

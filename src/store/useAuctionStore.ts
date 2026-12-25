@@ -5,6 +5,8 @@ import {
     chooseAiRetentions,
     evaluateAiRtmStage1,
     evaluateAiRtmStage2,
+    evaluateAiTradeProposal,
+    generateSmartAiTradeOffer,
     pickBestAiDecision,
     resolveBasePriceCr,
     resolveSetNumber,
@@ -957,6 +959,7 @@ export interface AuctionStore {
     respondTrade: (tradeId: string, action: string) => Promise<void>;
     respondTradeTeam: (tradeId: string, accept: boolean) => Promise<void>;
     finalizeTradeHost: (tradeId: string, approve: boolean) => Promise<void>;
+    triggerAiAutoTrade: (silent?: boolean) => Promise<void>;
 
     startOfflineAi: () => void;
     startPractice: () => void;
@@ -1111,6 +1114,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         const { room, roomTeams, roomPlayers, playersMap, retention, selectedRetPlan } = get();
         if (!room || room.status !== 'live' || !room.cur || advancingLot || !activeRoomGuard) return;
 
+        let saleCommitted = false;
         advancingLot = true;
         try {
             const soldPid = String(room.cur);
@@ -1193,10 +1197,21 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 is_system: true,
             });
 
+            saleCommitted = true;
             set((s) => ({ confettiTick: s.confettiTick + 1, passedTeams: [] }));
             await get().refreshRoom(room.code);
         } finally {
             advancingLot = false;
+        }
+
+        // Let AI franchises organically pitch smart trades every 6 completed auction sales
+        if (saleCommitted && get().isHost() && get().getAiTeams().length > 0) {
+            const completedSales = get().roomPlayers.filter(
+                (rp) => rp.status === 'sold' && !rp.is_retained
+            ).length;
+            if (completedSales >= 8 && completedSales % 6 === 0) {
+                void get().triggerAiAutoTrade(true);
+            }
         }
     };
 
@@ -2114,10 +2129,10 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 uid: 'system',
                 name: 'System',
                 text: `${target?.name || 'A manager'} was removed by the host${freedTeam
-                        ? isAiRoom
-                            ? ` — AI took over ${freedTeam}.`
-                            : ` — ${freedTeam} is now open.`
-                        : '.'
+                    ? isAiRoom
+                        ? ` — AI took over ${freedTeam}.`
+                        : ` — ${freedTeam} is now open.`
+                    : '.'
                     }`,
                 is_system: true,
             });
@@ -2414,7 +2429,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             .map((m) => m.team as TeamCode)
                     );
 
-                    // Real-owner AI Auto-Retention for all AI-controlled franchises before auction begins
+                    // Real-owner, recent-form AI Auto-Retention for all AI franchises before auction starts
                     if (isAiRoom) {
                         const takenPids = new Set<string>();
                         const takenNames = new Set<string>();
@@ -2450,6 +2465,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                                 takenPids,
                                 takenNames,
                                 preferredPoolIds: roomPoolIds,
+                                totalPoolSize: workingRoomPlayers.length,
+                                roomCode: room.code,
                             });
 
                             for (const entry of pickResult.entries) {
@@ -2877,6 +2894,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             rosterPlayers: roster,
                             currentBid: curBid,
                             remainingPlayersCount: remainingCount,
+                            totalPoolSize: roomPlayers.length,
+                            roomCode: room.code,
                         });
 
                         if (get().room?.status !== 'live') return;
@@ -2939,6 +2958,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             rosterPlayers: roster,
                             counterPrice: curBid,
                             remainingPlayersCount: remainingCount,
+                            totalPoolSize: roomPlayers.length,
+                            roomCode: room.code,
                         });
 
                         if (get().room?.status !== 'live') return;
@@ -2992,6 +3013,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             retention,
                             currentBid: room.bidder ? Number(room.bid || baseAmt) : baseAmt,
                             currentBidder: room.bidder ?? null,
+                            totalPoolSize: roomPlayers.length,
+                            roomCode: room.code,
                         });
 
                         const maxBidCap = Number((room as any).max_bid || 0);
@@ -3143,7 +3166,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             await get().refreshRoom(room.code);
         },
 
-        // Smart Skip Player: resolves using Human Shortlist Auto-Bids + AI Valuations + Smart AI RTM
+        // Smart Skip Player: resolves using Human Shortlist Auto-Bids + Pool-Scaled AI + Tactical RTM
         skipPlayer: async () => {
             const { room, uid, roomTeams, roomPlayers, playersMap, retention } = get();
             if (!room || room.admin !== uid || !room.cur || advancingLot || !activeRoomGuard) return;
@@ -3178,6 +3201,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 currentBidder: room.bidder ?? null,
                 shortlistBids,
                 enableRtm: room.mode === 'm2' && isAiRoom,
+                totalPoolSize: roomPlayers.length,
+                roomCode: room.code,
             });
 
             if (!result.winner) {
@@ -3188,7 +3213,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             await finalizeLotSale(result.winner, result.finalPrice, Boolean(result.usedRtm));
         },
 
-        // Smart Skip Set: resolves using Human Shortlist Auto-Bids + AI Valuations + Smart AI RTM
+        // Smart Skip Set: resolves using Human Shortlist Auto-Bids + Pool-Scaled AI + Tactical RTM
         skipSet: async () => {
             const { room, uid, roomPlayers, roomTeams, playersMap, retention } = get();
             if (!room || room.admin !== uid || advancingLot || !activeRoomGuard) return;
@@ -3260,6 +3285,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                         remainingPoolAfterSet: remainingAfterSet,
                         shortlistByPid,
                         enableRtm: room.mode === 'm2' && isAiRoom,
+                        totalPoolSize: roomPlayers.length,
+                        roomCode: room.code,
                     });
 
                     soldCount = sim.sales.length;
@@ -4097,7 +4124,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             }),
 
         proposeTrade: async (payload) => {
-            const { room, tradeDraft, playersMap } = get();
+            const { room, tradeDraft, playersMap, roomPlayers, roomTeams, retention } = get();
             const fromTeam = get().getMyTeam();
             if (!room || !fromTeam) return;
 
@@ -4114,7 +4141,26 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             const getCash = Math.max(0, Number((((payload?.getCash ?? payload?.rc) ?? tradeDraft.rc) ?? 0)));
 
             const partnerIsAi = get().isTeamAi(toTeam);
-            const initialStatus = partnerIsAi ? 'awaiting_host' : 'pending';
+            let initialStatus: Trade['status'] = 'pending';
+            let aiNote = '';
+
+            // Smart AI owner evaluates human trade proposals dynamically by squad balance, stars & purse
+            if (partnerIsAi) {
+                const evalRes = evaluateAiTradeProposal({
+                    aiTeam: toTeam,
+                    giveIds: getPids,
+                    getIds: givePids,
+                    aiCashChange: Number((giveCash - getCash).toFixed(2)),
+                    roomPlayers,
+                    roomTeams,
+                    playersMap,
+                    retention,
+                    totalPoolSize: roomPlayers.length,
+                    roomCode: room.code,
+                });
+                initialStatus = evalRes.accept ? 'awaiting_host' : 'rejected';
+                aiNote = evalRes.reason;
+            }
 
             const { error } = await supabase.from('room_trades').insert({
                 room_code: room.code,
@@ -4137,9 +4183,9 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 room_code: room.code,
                 uid: 'system',
                 name: '🔄 TRADE ALERT',
-                text: `${fromTeam} proposed a trade with ${toTeam}: [${giveLabel || 'No players'}${giveCash > 0 ? ` + ₹${giveCash}Cr` : ''
-                    }] ⇄ [${getLabel || 'No players'}${getCash > 0 ? ` + ₹${getCash}Cr` : ''}]${partnerIsAi ? ' (Awaiting Host Approval)' : ''
-                    }`,
+                text: partnerIsAi
+                    ? `${fromTeam} offered [${giveLabel || 'No players'}${giveCash > 0 ? ` + ₹${giveCash}Cr` : ''}] ⇄ [${getLabel || 'No players'}${getCash > 0 ? ` + ₹${getCash}Cr` : ''}] to ${toTeam}. ${aiNote}`
+                    : `${fromTeam} proposed a trade with ${toTeam}: [${giveLabel || 'No players'}${giveCash > 0 ? ` + ₹${giveCash}Cr` : ''}] ⇄ [${getLabel || 'No players'}${getCash > 0 ? ` + ₹${getCash}Cr` : ''}]`,
                 is_system: true,
             });
 
@@ -4157,8 +4203,136 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     getCash: 0,
                 },
             });
+
+            if (partnerIsAi) {
+                get().pushToast(
+                    initialStatus === 'awaiting_host'
+                        ? `${aiNote} Tap Host Approve to execute!`
+                        : aiNote,
+                    initialStatus === 'awaiting_host' ? 'success' : 'warn'
+                );
+            } else {
+                get().pushToast(`Trade proposal sent to ${toTeam}!`, 'success');
+            }
+            await get().refreshRoom(room.code);
+        },
+
+        triggerAiAutoTrade: async (silent = false) => {
+            const { room, trades, roomPlayers, roomTeams, playersMap, retention } = get();
+            if (!room || room.status === 'lobby') return;
+
+            const aiTeams = get().getAiTeams();
+            if (!aiTeams.length) {
+                if (!silent) get().pushToast('No AI franchises active in this room', 'info');
+                return;
+            }
+
+            // Avoid flooding pending offers during silent automatic scans
+            const openCount = trades.filter(
+                (t) => t.status === 'pending' || t.status === 'awaiting_host'
+            ).length;
+            if (silent && openCount >= 2) return;
+
+            const myTeam = get().getMyTeam();
+            const offer = generateSmartAiTradeOffer({
+                aiTeams,
+                allTeams: [...TEAMS],
+                roomPlayers,
+                roomTeams,
+                playersMap,
+                retention,
+                totalPoolSize: roomPlayers.length,
+                roomCode: room.code,
+                preferTargetTeam: !silent && myTeam ? myTeam : null,
+            });
+
+            if (!offer) {
+                if (!silent) {
+                    get().pushToast(
+                        'AI franchises checked all squads — no smart trade gap found yet. Draft a few more players!',
+                        'info'
+                    );
+                }
+                return;
+            }
+
+            const giveNames = offer.givePids.map((id) => playersMap[id]?.name || `#${id}`).join(', ');
+            const getNames = offer.getPids.map((id) => playersMap[id]?.name || `#${id}`).join(', ');
+            const cashDiff = Number((offer.giveCash - offer.getCash).toFixed(2));
+
+            // If both franchises are AI and both approved the deal, execute the real swap live!
+            if (offer.bothAiApproved) {
+                const fromRt = roomTeams.find((x) => x.team === offer.fromTeam);
+                const toRt = roomTeams.find((x) => x.team === offer.toTeam);
+                const fromNewPurse = Number((Number(fromRt?.purse ?? 120) - cashDiff).toFixed(2));
+                const toNewPurse = Number((Number(toRt?.purse ?? 120) + cashDiff).toFixed(2));
+                if (fromNewPurse < 0 || toNewPurse < 0) return;
+
+                await Promise.all([
+                    ...offer.givePids.map((pid) =>
+                        updateRoomPlayerRow(room.code, roomPlayers, pid, { team: offer.toTeam })
+                    ),
+                    ...offer.getPids.map((pid) =>
+                        updateRoomPlayerRow(room.code, roomPlayers, pid, { team: offer.fromTeam })
+                    ),
+                    supabase
+                        .from('room_teams')
+                        .update({ purse: fromNewPurse })
+                        .eq('room_code', room.code)
+                        .eq('team', offer.fromTeam),
+                    supabase
+                        .from('room_teams')
+                        .update({ purse: toNewPurse })
+                        .eq('room_code', room.code)
+                        .eq('team', offer.toTeam),
+                    supabase.from('room_trades').insert({
+                        room_code: room.code,
+                        from_team: offer.fromTeam,
+                        to_team: offer.toTeam,
+                        offer_players: offer.givePids,
+                        ask_players: offer.getPids,
+                        cash_diff: cashDiff,
+                        status: 'accepted',
+                    }),
+                ]);
+
+                await supabase.from('room_chat').insert({
+                    room_code: room.code,
+                    uid: 'system',
+                    name: '🔄 TRADE ALERT',
+                    text: `AI BLOCKBUSTER TRADE: ${offer.fromTeam} sent ${giveNames || 'Cash'}${offer.giveCash > 0 ? ` + ₹${offer.giveCash}Cr` : ''} ⇄ ${offer.toTeam} sent ${getNames || 'Cash'}${offer.getCash > 0 ? ` + ₹${offer.getCash}Cr` : ''} (${offer.reason})`,
+                    is_system: true,
+                });
+
+                get().pushToast(
+                    `AI Trade: ${offer.fromTeam} ⇄ ${offer.toTeam} (${giveNames || 'Cash'} ↔ ${getNames || 'Cash'})`,
+                    'info'
+                );
+                await get().refreshRoom(room.code);
+                return;
+            }
+
+            // AI-to-Human offer: send a live pending proposal so the human manager can Accept/Reject
+            await supabase.from('room_trades').insert({
+                room_code: room.code,
+                from_team: offer.fromTeam,
+                to_team: offer.toTeam,
+                offer_players: offer.givePids,
+                ask_players: offer.getPids,
+                cash_diff: cashDiff,
+                status: 'pending',
+            });
+
+            await supabase.from('room_chat').insert({
+                room_code: room.code,
+                uid: 'system',
+                name: '🔄 TRADE ALERT',
+                text: `AI OFFER TO ${offer.toTeam}: ${offer.reason}! Open Trades tab to Accept or Reject.`,
+                is_system: true,
+            });
+
             get().pushToast(
-                partnerIsAi ? `Trade sent to Host for ${toTeam} approval` : `Trade proposal sent to ${toTeam}!`,
+                `New AI Trade Offer from ${offer.fromTeam} to ${offer.toTeam}!`,
                 'success'
             );
             await get().refreshRoom(room.code);
