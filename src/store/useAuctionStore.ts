@@ -788,6 +788,8 @@ export interface PublicRoomSummary {
     late_join: boolean;
     humanCount: number;
     claimedTeams: number;
+    hostName?: string;
+    openTeams?: TeamCode[];
     created_at?: string;
 }
 
@@ -2171,7 +2173,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             try {
                 const { data: roomRows, error } = await supabase
                     .from('rooms')
-                    .select('code, name, title, mode, status, bid_sec, ai_enabled, late_join, created_at')
+                    .select('code, name, title, admin, mode, status, bid_sec, ai_enabled, late_join, created_at')
                     .eq('is_public', true)
                     .in('status', ['lobby', 'live', 'paused'])
                     .order('created_at', { ascending: false })
@@ -2202,14 +2204,20 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 }
 
                 const codes = freshRooms.map((r: any) => String(r.code));
+                const adminByCode: Record<string, string> = {};
+                for (const r of freshRooms as any[]) {
+                    if (r.code && r.admin) adminByCode[String(r.code)] = String(r.admin);
+                }
+
                 const { data: memRows } = await supabase
                     .from('room_members')
-                    .select('room_code, team, removed')
+                    .select('room_code, uid, team, name, is_admin, removed')
                     .in('room_code', codes)
                     .eq('removed', false);
 
                 const humanByCode: Record<string, number> = {};
                 const teamsByCode: Record<string, Set<string>> = {};
+                const hostByCode: Record<string, string> = {};
 
                 for (const m of (memRows ?? []) as any[]) {
                     const rc = String(m.room_code || '');
@@ -2219,11 +2227,19 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                         if (!teamsByCode[rc]) teamsByCode[rc] = new Set();
                         teamsByCode[rc].add(String(m.team));
                     }
+                    const isRoomHost = Boolean(
+                        m.is_admin || (adminByCode[rc] && String(m.uid) === adminByCode[rc])
+                    );
+                    if (isRoomHost && m.name && !hostByCode[rc]) {
+                        hostByCode[rc] = String(m.name);
+                    }
                 }
 
                 const summaries: PublicRoomSummary[] = freshRooms
                     .map((r: any) => {
                         const code = String(r.code);
+                        const claimedSet = teamsByCode[code] ?? new Set<string>();
+                        const openTeams = TEAMS.filter((t) => !claimedSet.has(t));
                         return {
                             code,
                             name: String((r.name ?? r.title) || 'IPL Auction Room'),
@@ -2233,12 +2249,14 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             ai_enabled: Boolean(r.ai_enabled || r.mode === 'ai'),
                             late_join: Boolean(r.late_join),
                             humanCount: humanByCode[code] || 0,
-                            claimedTeams: teamsByCode[code]?.size || 0,
+                            claimedTeams: claimedSet.size,
+                            hostName: hostByCode[code] || '',
+                            openTeams,
                             created_at: r.created_at,
                         };
                     })
                     .filter((r) => r.humanCount > 0 && r.claimedTeams < 10)
-                    .slice(0, 10);
+                    .slice(0, 12);
 
                 set({ publicRooms: summaries });
             } catch {

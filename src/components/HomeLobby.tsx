@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Activity,
     ArrowRight,
@@ -72,6 +72,7 @@ const TIMER_OPTIONS = [
 ] as const;
 
 type RoleFilter = 'ALL' | 'BAT' | 'WK' | 'AR' | 'BOWL';
+type PublicFilter = 'ALL' | 'LOBBY' | 'LIVE' | 'RTM' | 'AI';
 
 function matchesRoleFilter(roleRaw: string | undefined, filter: RoleFilter): boolean {
     if (filter === 'ALL') return true;
@@ -80,6 +81,15 @@ function matchesRoleFilter(roleRaw: string | undefined, filter: RoleFilter): boo
     if (filter === 'AR') return r === 'AR' || r.includes('ALL');
     if (filter === 'BOWL') return r.includes('BOWL') || r.includes('PACE') || r.includes('SPIN');
     return r === 'BAT' || (r.includes('BAT') && !r.includes('WK'));
+}
+
+function formatTimeAgo(iso?: string): string {
+    if (!iso) return 'JUST NOW';
+    const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+    if (diffSec < 60) return 'JUST NOW';
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${mins}M AGO`;
+    return `${Math.floor(mins / 60)}H AGO`;
 }
 
 // ==================== 1. BROADCAST COMMAND HOME ====================
@@ -107,6 +117,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
     const [m2AiEnabled, setM2AiEnabled] = useState(true);
     const [bidSec, setBidSec] = useState(8);
     const [isPublicRoom, setIsPublicRoom] = useState(true);
+    const [publicFilter, setPublicFilter] = useState<PublicFilter>('ALL');
+    const [publicSearch, setPublicSearch] = useState('');
     const [inviteCode, setInviteCode] = useState<string>(() => readJoinCodeFromUrl());
     const [joinCode, setJoinCode] = useState<string>(() => readJoinCodeFromUrl());
     const [savedCarryover, setSavedCarryover] = useState(() => loadCarryoverSnapshot());
@@ -114,13 +126,54 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
     const [busy, setBusy] = useState(false);
     const [localError, setLocalError] = useState<string | null>(null);
 
+    const nameInputRef = useRef<HTMLInputElement | null>(null);
+    const hostSectionRef = useRef<HTMLElement | null>(null);
+
     useEffect(() => {
         void fetchPublicRooms();
+        const iv = setInterval(() => {
+            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                void fetchPublicRooms();
+            }
+        }, 15000);
+        return () => clearInterval(iv);
     }, [fetchPublicRooms]);
 
     const isLoading = Boolean(busy || store.loading);
     const activeError: string | null = localError || store.error || null;
     const effectiveAiEnabled = mode === 'ai' || (mode === 'm2' && m2AiEnabled);
+
+    const totalOnlineManagers = useMemo(
+        () => publicRooms.reduce((sum, r) => sum + Number(r.humanCount || 0), 0),
+        [publicRooms]
+    );
+
+    const filteredPublicRooms = useMemo(() => {
+        const q = publicSearch.trim().toLowerCase();
+        return [...publicRooms]
+            .filter((pr) => {
+                if (publicFilter === 'LOBBY' && pr.status !== 'lobby') return false;
+                if (publicFilter === 'LIVE' && pr.status === 'lobby') return false;
+                if (publicFilter === 'RTM' && pr.mode !== 'm2') return false;
+                if (publicFilter === 'AI' && !pr.ai_enabled) return false;
+                if (!q) return true;
+                const hostStr = String((pr as any).hostName || '').toLowerCase();
+                return (
+                    pr.name.toLowerCase().includes(q) ||
+                    pr.code.toLowerCase().includes(q) ||
+                    hostStr.includes(q)
+                );
+            })
+            .sort((a, b) => {
+                // Prioritize lobby rooms waiting to start, then highest active player count
+                const aLobby = a.status === 'lobby' ? 1 : 0;
+                const bLobby = b.status === 'lobby' ? 1 : 0;
+                if (aLobby !== bLobby) return bLobby - aLobby;
+                return b.humanCount - a.humanCount;
+            });
+    }, [publicRooms, publicFilter, publicSearch]);
+
+    const bestQuickJoinRoom = filteredPublicRooms[0] ?? publicRooms[0] ?? null;
 
     const syncFormToStore = (cleanName: string, cleanCode = '') => {
         try {
@@ -145,12 +198,21 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
         });
     };
 
-    const handleCreate = async () => {
+    const requireNameOrFocus = (message: string): string | null => {
         const cleanName = localName.trim();
         if (!cleanName) {
-            setLocalError('Enter your Franchise Manager name to open an auction room.');
-            return;
+            setLocalError(message);
+            nameInputRef.current?.focus();
+            return null;
         }
+        return cleanName;
+    };
+
+    const handleCreate = async () => {
+        const cleanName = requireNameOrFocus(
+            'Enter your Franchise Manager name to open an auction room.'
+        );
+        if (!cleanName) return;
         setLocalError(null);
         setBusy(true);
         try {
@@ -172,12 +234,11 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
     };
 
     const handleJoin = async (explicitCode?: string) => {
-        const cleanName = localName.trim();
+        const cleanName = requireNameOrFocus(
+            'Enter your Franchise Manager name before joining a room.'
+        );
+        if (!cleanName) return;
         const cleanCode = (explicitCode || joinCode).trim().toUpperCase();
-        if (!cleanName) {
-            setLocalError('Enter your Franchise Manager name before joining a room.');
-            return;
-        }
         if (cleanCode.length < 4) {
             setLocalError('Enter a valid 4–6 character room code.');
             return;
@@ -216,9 +277,9 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                             IPL MEGA AUCTION <span className="text-amber-400">2027</span>
                         </h1>
                         <p className="max-w-xl text-xs leading-relaxed text-[var(--text-muted)]">
-                            Live franchise war-room built on official mega-auction purse ceilings,
-                            quick Mini/Blitz presets, proxy auto-bidding, RTM match rules, and
-                            2028 mini-auction carryover.
+                            Join an open public auction table in 1 tap or host your own 10-franchise
+                            war-room with Retention + RTM, Proxy Auto-Bid, Live Trades, and 2028
+                            Mini-Auction Carryover.
                         </p>
                     </div>
 
@@ -226,10 +287,10 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                     <div className="grid grid-cols-3 gap-2 text-center">
                         <div className="hud-tile px-3 py-2">
                             <div className="text-[9px] font-bold tracking-widest text-[var(--text-muted)] uppercase">
-                                SALARY CAP
+                                OPEN TABLES
                             </div>
                             <div className="font-broadcast tabular-nums text-2xl leading-tight font-bold text-emerald-400">
-                                ₹120 CR
+                                {publicRooms.length}
                             </div>
                         </div>
                         <div className="hud-tile px-3 py-2">
@@ -242,10 +303,10 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                         </div>
                         <div className="hud-tile px-3 py-2">
                             <div className="text-[9px] font-bold tracking-widest text-[var(--text-muted)] uppercase">
-                                SQUAD LIMIT
+                                SALARY CAP
                             </div>
                             <div className="font-broadcast tabular-nums text-2xl leading-tight font-bold text-cyan-300">
-                                18–25
+                                ₹120 CR
                             </div>
                         </div>
                     </div>
@@ -285,7 +346,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                     <div className="flex items-center gap-2">
                         <button
                             type="button"
-                            disabled={!localName.trim() || isLoading}
+                            disabled={isLoading}
                             onClick={() => handleJoin(inviteCode)}
                             className="paddle-btn px-4 py-2 text-xs"
                         >
@@ -306,10 +367,308 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                 </div>
             )}
 
+            {/* PREVIOUS SESSION REJOIN (TOP PRIORITY IF PRESENT) */}
+            {savedRoomCode && (
+                <div className="hud-panel-gold hud-chamfer flex flex-wrap items-center justify-between gap-3 p-3.5">
+                    <div>
+                        <div className="flex items-center gap-1.5 text-[10px] font-black tracking-widest text-amber-300 uppercase">
+                            <Radio className="h-3.5 w-3.5" />
+                            ACTIVE SESSION DETECTED
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-300">
+                            Resume Room{' '}
+                            <span className="font-mono font-black tracking-widest text-white">
+                                {savedRoomCode}
+                            </span>
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                        <button
+                            type="button"
+                            disabled={isLoading}
+                            onClick={() => handleJoin(savedRoomCode)}
+                            className="rounded-sm bg-amber-400 px-3.5 py-2 text-[11px] font-black tracking-wider text-slate-950 uppercase transition active:scale-95 disabled:opacity-40"
+                        >
+                            REJOIN NOW
+                        </button>
+                        <button
+                            type="button"
+                            onClick={dismissSavedRoom}
+                            className="rounded-sm border border-white/15 bg-black/50 p-2 text-slate-400 hover:text-white"
+                            title="Dismiss saved room"
+                        >
+                            <X className="h-3.5 w-3.5" />
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {/* ==================== PUBLIC ARENA FINDER (FULL-WIDTH TOP HUB) ==================== */}
+            <section className="hud-panel hud-chamfer space-y-3.5 p-4 sm:p-5">
+                {/* TOP BAR: TITLE + ONLINE TELEMETRY + QUICK JOIN */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+                    <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Globe className="h-4 w-4 text-cyan-400" />
+                            <h2 className="text-xs font-black tracking-widest text-white uppercase">
+                                Live Public Arena Finder
+                            </h2>
+                            <span className="inline-flex items-center gap-1 rounded-sm bg-emerald-500/15 px-2 py-0.5 font-mono text-[9px] font-black text-emerald-300 ring-1 ring-emerald-400/35">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                                {publicRooms.length} ROOM{publicRooms.length === 1 ? '' : 'S'} ·{' '}
+                                {totalOnlineManagers} ONLINE
+                            </span>
+                        </div>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                            Pick any open room below or tap Quick Join to claim a franchise seat
+                            instantly.
+                        </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        {bestQuickJoinRoom ? (
+                            <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => void handleJoin(bestQuickJoinRoom.code)}
+                                className="paddle-btn inline-flex items-center gap-1.5 px-4 py-2 text-[11px]"
+                            >
+                                <Zap className="h-3.5 w-3.5" />
+                                QUICK JOIN ({bestQuickJoinRoom.code})
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    audio.click();
+                                    setIsPublicRoom(true);
+                                    hostSectionRef.current?.scrollIntoView({
+                                        behavior: 'smooth',
+                                        block: 'start',
+                                    });
+                                }}
+                                className="paddle-btn inline-flex items-center gap-1.5 px-4 py-2 text-[11px]"
+                            >
+                                <Gavel className="h-3.5 w-3.5" />
+                                HOST FIRST PUBLIC ROOM
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            disabled={publicRoomsLoading}
+                            onClick={() => {
+                                audio.click();
+                                void fetchPublicRooms();
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-sm border border-white/15 bg-black/50 px-3 py-2 font-mono text-[10px] font-black text-cyan-300 uppercase transition hover:border-cyan-400 disabled:opacity-40"
+                            title="Refresh public rooms"
+                        >
+                            <RefreshCw
+                                className={`h-3.5 w-3.5 ${publicRoomsLoading ? 'animate-spin' : ''}`}
+                            />
+                            REFRESH
+                        </button>
+                    </div>
+                </div>
+
+                {/* QUICK MANAGER NAME + SEARCH + FILTER PILLS */}
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+                    <div className="md:col-span-4">
+                        <input
+                            ref={nameInputRef}
+                            type="text"
+                            value={localName}
+                            onChange={(e) => {
+                                setLocalName(e.target.value);
+                                if (localError) setLocalError(null);
+                            }}
+                            placeholder="Your Manager Name (e.g. Afsal)"
+                            className={`w-full rounded-sm border bg-black/60 px-3 py-2 text-xs font-bold text-white outline-none transition ${!localName.trim()
+                                    ? 'border-amber-400/70 focus:border-amber-300'
+                                    : 'border-white/15 focus:border-amber-400'
+                                }`}
+                        />
+                    </div>
+
+                    <div className="relative md:col-span-4">
+                        <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <input
+                            type="text"
+                            value={publicSearch}
+                            onChange={(e) => setPublicSearch(e.target.value)}
+                            placeholder="Search room name, host, or code..."
+                            className="w-full rounded-sm border border-white/15 bg-black/60 py-2 pr-3 pl-9 text-xs font-semibold text-white outline-none transition focus:border-cyan-400"
+                        />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1 font-mono text-[10px] font-black md:col-span-4 md:justify-end">
+                        {(
+                            [
+                                { key: 'ALL', label: 'ALL' },
+                                { key: 'LOBBY', label: 'LOBBY' },
+                                { key: 'LIVE', label: 'LIVE' },
+                                { key: 'RTM', label: 'RTM' },
+                                { key: 'AI', label: 'AI' },
+                            ] as const
+                        ).map((f) => (
+                            <button
+                                key={f.key}
+                                type="button"
+                                onClick={() => {
+                                    audio.click();
+                                    setPublicFilter(f.key);
+                                }}
+                                className={`rounded-sm border px-2.5 py-1.5 transition ${publicFilter === f.key
+                                        ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                                        : 'border-white/10 bg-black/45 text-slate-400 hover:border-white/25 hover:text-white'
+                                    }`}
+                            >
+                                {f.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                {/* PUBLIC ROOMS GRID */}
+                {filteredPublicRooms.length === 0 ? (
+                    <div className="rounded-sm border border-dashed border-white/15 bg-black/35 px-4 py-5 text-center">
+                        <p className="text-xs font-bold text-slate-300">
+                            {publicRoomsLoading
+                                ? 'Scanning global servers for open auction rooms...'
+                                : publicRooms.length === 0
+                                    ? 'No public rooms active right now — open a Public Lobby below so players can join you!'
+                                    : 'No rooms match that filter. Tap ALL or clear your search.'}
+                        </p>
+                    </div>
+                ) : (
+                    <div className="grid max-h-72 grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-2">
+                        {filteredPublicRooms.map((pr) => {
+                            const openSeats = Math.max(0, 10 - pr.claimedTeams);
+                            const fillPct = Math.min(100, Math.round((pr.claimedTeams / 10) * 100));
+                            const openTeamsList = Array.isArray((pr as any).openTeams)
+                                ? ((pr as any).openTeams as TeamCode[])
+                                : [];
+                            const hostName = String((pr as any).hostName || '').trim();
+                            const modeTag =
+                                pr.mode === 'm2'
+                                    ? 'RETENTION + RTM'
+                                    : pr.ai_enabled
+                                        ? 'HYBRID + AI'
+                                        : 'OPEN POOL';
+
+                            return (
+                                <div
+                                    key={pr.code}
+                                    className="hud-tile flex flex-col justify-between gap-2.5 p-3 transition hover:border-cyan-400/50"
+                                >
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span
+                                                    className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-[8px] font-black uppercase ${pr.status === 'lobby'
+                                                            ? 'bg-emerald-500/20 text-emerald-300'
+                                                            : 'bg-rose-500/20 text-rose-300'
+                                                        }`}
+                                                >
+                                                    <span
+                                                        className={`h-1.5 w-1.5 rounded-full ${pr.status === 'lobby'
+                                                                ? 'bg-emerald-400'
+                                                                : 'live-dot bg-rose-500'
+                                                            }`}
+                                                    />
+                                                    {pr.status === 'lobby' ? 'LOBBY' : 'LIVE'}
+                                                </span>
+                                                <span className="rounded-sm bg-white/10 px-1.5 py-0.5 font-mono text-[8px] font-bold text-amber-300">
+                                                    {modeTag}
+                                                </span>
+                                                <span className="font-mono text-[9px] text-slate-400">
+                                                    {pr.bid_sec}S
+                                                </span>
+                                            </div>
+                                            <div className="mt-1 truncate text-sm font-extrabold text-white">
+                                                {pr.name}
+                                            </div>
+                                            <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[9px] text-[var(--text-muted)]">
+                                                <span className="font-black tracking-wider text-amber-300">
+                                                    #{pr.code}
+                                                </span>
+                                                {hostName && <span>HOST: {hostName}</span>}
+                                                <span>{formatTimeAgo(pr.created_at)}</span>
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            disabled={isLoading}
+                                            onClick={() => void handleJoin(pr.code)}
+                                            className="shrink-0 rounded-sm bg-cyan-400 px-3 py-2 font-mono text-[10px] font-black tracking-wider text-slate-950 uppercase transition hover:brightness-110 active:scale-95 disabled:opacity-40"
+                                        >
+                                            {pr.status !== 'lobby' && pr.ai_enabled
+                                                ? 'CLAIM AI'
+                                                : 'JOIN'}
+                                        </button>
+                                    </div>
+
+                                    {/* SEAT CAPACITY BAR + OPEN FRANCHISE CHIPS */}
+                                    <div className="space-y-1.5 border-t border-white/10 pt-2">
+                                        <div className="flex items-center justify-between font-mono text-[9px]">
+                                            <span className="text-slate-300">
+                                                {pr.humanCount} MANAGER
+                                                {pr.humanCount === 1 ? '' : 'S'} ·{' '}
+                                                <span className="font-black text-emerald-400">
+                                                    {openSeats} SEAT{openSeats === 1 ? '' : 'S'} OPEN
+                                                </span>
+                                            </span>
+                                            <span className="text-slate-400">
+                                                {pr.claimedTeams}/10 TEAMS
+                                            </span>
+                                        </div>
+                                        <div className="h-1.5 w-full overflow-hidden rounded-sm bg-black/60">
+                                            <div
+                                                className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400"
+                                                style={{ width: `${Math.max(10, fillPct)}%` }}
+                                            />
+                                        </div>
+
+                                        {openTeamsList.length > 0 && (
+                                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                                <span className="font-mono text-[8px] font-bold text-slate-400 uppercase">
+                                                    OPEN:
+                                                </span>
+                                                {openTeamsList.slice(0, 5).map((teamCode) => (
+                                                    <span
+                                                        key={teamCode}
+                                                        className="rounded-sm px-1.5 py-0.5 font-mono text-[8px] font-black text-white"
+                                                        style={{
+                                                            backgroundColor:
+                                                                TEAM_COLORS[teamCode] || '#334155',
+                                                        }}
+                                                    >
+                                                        {teamCode}
+                                                    </span>
+                                                ))}
+                                                {openTeamsList.length > 5 && (
+                                                    <span className="font-mono text-[8px] font-bold text-cyan-300">
+                                                        +{openTeamsList.length - 5} MORE
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                )}
+            </section>
+
             {/* TWO-COLUMN WAR-ROOM WORKSPACE */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                 {/* LEFT COLUMN: CREATE AUCTION HALL (7 COLS) */}
-                <section className="hud-panel hud-chamfer space-y-4 p-4 sm:p-5 lg:col-span-7">
+                <section
+                    ref={hostSectionRef}
+                    className="hud-panel hud-chamfer space-y-4 p-4 sm:p-5 lg:col-span-7"
+                >
                     <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
                         <div className="flex items-center gap-2">
                             <Gavel className="h-4 w-4 text-amber-400" />
@@ -510,7 +869,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                         )}
                     </div>
 
-                    {/* PHASE 2: QUICK-FORMAT POOL PRESETS (MEGA / MINI / BLITZ) */}
+                    {/* QUICK-FORMAT POOL PRESETS (MEGA / MINI / BLITZ) */}
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                             <label className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-widest text-amber-300 uppercase">
@@ -592,8 +951,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                 setIsPublicRoom(true);
                             }}
                             className={`flex items-center justify-center gap-1.5 rounded-sm border py-2 font-mono text-[10px] font-black uppercase transition ${isPublicRoom
-                                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                                    : 'border-white/10 bg-black/40 text-slate-400 hover:border-white/25'
+                                ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                                : 'border-white/10 bg-black/40 text-slate-400 hover:border-white/25'
                                 }`}
                         >
                             <Globe className="h-3.5 w-3.5" />
@@ -606,8 +965,8 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                 setIsPublicRoom(false);
                             }}
                             className={`flex items-center justify-center gap-1.5 rounded-sm border py-2 font-mono text-[10px] font-black uppercase transition ${!isPublicRoom
-                                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                                    : 'border-white/10 bg-black/40 text-slate-400 hover:border-white/25'
+                                ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                                : 'border-white/10 bg-black/40 text-slate-400 hover:border-white/25'
                                 }`}
                         >
                             <Lock className="h-3.5 w-3.5" />
@@ -617,36 +976,36 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
 
                     <button
                         type="button"
-                        disabled={!localName.trim() || isLoading}
+                        disabled={isLoading}
                         onClick={handleCreate}
                         className="paddle-btn flex w-full items-center justify-center gap-2 py-3.5 text-sm"
                     >
                         <Gavel className="h-4 w-4" />
                         {isLoading
                             ? 'INITIALIZING AUCTION HALL...'
-                            : `OPEN ${poolPreset.toUpperCase()} AUCTION ROOM`}
+                            : `OPEN ${isPublicRoom ? 'PUBLIC' : 'PRIVATE'} ${poolPreset.toUpperCase()} ROOM`}
                     </button>
                 </section>
 
-                {/* RIGHT COLUMN: JOIN ROOM, PUBLIC ROOMS, REJOIN, SOLO ARENAS & 2028 CARRYOVER (5 COLS) */}
+                {/* RIGHT COLUMN: JOIN BY CODE, SOLO ARENAS, 2028 CARRYOVER & RULEBOOK (5 COLS) */}
                 <aside className="space-y-4 lg:col-span-5">
-                    {/* JOIN LIVE ROOM TERMINAL */}
+                    {/* JOIN PRIVATE / CODE ROOM TERMINAL */}
                     <div className="hud-panel hud-chamfer space-y-3 p-4">
                         <div className="flex items-center justify-between border-b border-white/10 pb-2">
                             <div className="flex items-center gap-2">
                                 <UserPlus className="h-4 w-4 text-emerald-400" />
                                 <h2 className="text-xs font-black tracking-widest text-white uppercase">
-                                    Join Friend&apos;s Room
+                                    Join by Room Code
                                 </h2>
                             </div>
                             <span className="font-mono text-[10px] text-emerald-400">
-                                LOBBY / MID-AUCTION
+                                PRIVATE / INVITE
                             </span>
                         </div>
 
                         <p className="text-[11px] text-[var(--text-muted)]">
-                            Enter an active room code to claim an open seat or take over an AI
-                            franchise mid-auction.
+                            Have a friend&apos;s room code? Enter it below to claim an open seat or
+                            take over an AI franchise mid-auction.
                         </p>
 
                         <div className="flex gap-2">
@@ -660,7 +1019,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                             />
                             <button
                                 type="button"
-                                disabled={!localName.trim() || joinCode.trim().length < 4 || isLoading}
+                                disabled={joinCode.trim().length < 4 || isLoading}
                                 onClick={() => handleJoin()}
                                 className="inline-flex shrink-0 items-center gap-1.5 rounded-sm bg-emerald-500 px-5 py-2.5 text-xs font-black tracking-wider text-slate-950 uppercase transition hover:brightness-110 active:scale-95 disabled:opacity-40"
                             >
@@ -669,127 +1028,6 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                             </button>
                         </div>
                     </div>
-
-                    {/* LIVE PUBLIC ROOMS BROWSER */}
-                    <div className="hud-panel hud-chamfer space-y-2.5 p-4">
-                        <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                            <div className="flex items-center gap-2">
-                                <Globe className="h-4 w-4 text-cyan-400" />
-                                <h2 className="text-xs font-black tracking-widest text-white uppercase">
-                                    Live Public Rooms
-                                </h2>
-                            </div>
-                            <button
-                                type="button"
-                                disabled={publicRoomsLoading}
-                                onClick={() => {
-                                    audio.click();
-                                    void fetchPublicRooms();
-                                }}
-                                className="inline-flex items-center gap-1 rounded-sm border border-white/15 bg-black/45 px-2 py-1 font-mono text-[9px] font-black text-cyan-300 uppercase hover:border-cyan-400 disabled:opacity-40"
-                            >
-                                <RefreshCw
-                                    className={`h-3 w-3 ${publicRoomsLoading ? 'animate-spin' : ''}`}
-                                />
-                                REFRESH
-                            </button>
-                        </div>
-
-                        {publicRooms.length === 0 ? (
-                            <p className="py-2 text-[11px] text-[var(--text-muted)]">
-                                {publicRoomsLoading
-                                    ? 'Scanning for open public tables...'
-                                    : 'No open public rooms right now. Open a Public Lobby on the left and players worldwide can join in 1 tap.'}
-                            </p>
-                        ) : (
-                            <div className="space-y-2">
-                                {!localName.trim() && (
-                                    <p className="font-mono text-[10px] text-amber-300">
-                                        Enter your manager name first to join an open room.
-                                    </p>
-                                )}
-                                <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                                    {publicRooms.map((pr) => (
-                                        <div
-                                            key={pr.code}
-                                            className="hud-tile flex items-center justify-between gap-2 p-2.5"
-                                        >
-                                            <div className="min-w-0">
-                                                <div className="flex items-center gap-1.5">
-                                                    <span
-                                                        className={`rounded-sm px-1.5 py-0.5 font-mono text-[8px] font-black uppercase ${pr.status === 'lobby'
-                                                                ? 'bg-emerald-500/20 text-emerald-300'
-                                                                : 'bg-rose-500/20 text-rose-300'
-                                                            }`}
-                                                    >
-                                                        {pr.status === 'lobby' ? 'LOBBY' : 'LIVE'}
-                                                    </span>
-                                                    <span className="truncate text-xs font-extrabold text-white">
-                                                        {pr.name}
-                                                    </span>
-                                                </div>
-                                                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[9px] text-[var(--text-muted)]">
-                                                    <span className="text-amber-300">{pr.code}</span>
-                                                    <span>
-                                                        {pr.claimedTeams}/10 TEAMS ({10 - pr.claimedTeams} OPEN)
-                                                    </span>
-                                                    <span>{pr.bid_sec}S</span>
-                                                    {pr.ai_enabled && (
-                                                        <span className="text-cyan-300">AI ON</span>
-                                                    )}
-                                                </div>
-                                            </div>
-
-                                            <button
-                                                type="button"
-                                                disabled={!localName.trim() || isLoading}
-                                                onClick={() => void handleJoin(pr.code)}
-                                                className="shrink-0 rounded-sm bg-cyan-400 px-3 py-1.5 font-mono text-[10px] font-black text-slate-950 uppercase transition hover:brightness-110 active:scale-95 disabled:opacity-40"
-                                            >
-                                                JOIN
-                                            </button>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-                    </div>
-
-                    {/* PREVIOUS SESSION REJOIN */}
-                    {savedRoomCode && (
-                        <div className="hud-panel-gold hud-chamfer flex items-center justify-between gap-3 p-3.5">
-                            <div>
-                                <div className="flex items-center gap-1.5 text-[10px] font-black tracking-widest text-amber-300 uppercase">
-                                    <Radio className="h-3.5 w-3.5" />
-                                    ACTIVE SESSION DETECTED
-                                </div>
-                                <div className="mt-0.5 text-xs text-slate-300">
-                                    Room{' '}
-                                    <span className="font-mono font-black tracking-widest text-white">
-                                        {savedRoomCode}
-                                    </span>
-                                </div>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                                <button
-                                    type="button"
-                                    disabled={isLoading}
-                                    onClick={() => handleJoin(savedRoomCode)}
-                                    className="rounded-sm bg-amber-400 px-3.5 py-2 text-[11px] font-black tracking-wider text-slate-950 uppercase transition active:scale-95 disabled:opacity-40"
-                                >
-                                    REJOIN
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={dismissSavedRoom}
-                                    className="rounded-sm border border-white/15 bg-black/50 p-2 text-slate-400 hover:text-white"
-                                    title="Dismiss saved room"
-                                >
-                                    <X className="h-3.5 w-3.5" />
-                                </button>
-                            </div>
-                        </div>
-                    )}
 
                     {/* DIRECT SOLO LAUNCHERS */}
                     <div className="hud-panel hud-chamfer space-y-2.5 p-4">
@@ -875,13 +1113,12 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                         {savedCarryover ? (
                             <button
                                 type="button"
-                                disabled={!localName.trim() || isLoading}
+                                disabled={isLoading}
                                 onClick={async () => {
-                                    const cleanName = localName.trim();
-                                    if (!cleanName) {
-                                        setLocalError('Enter your Franchise Manager name first.');
-                                        return;
-                                    }
+                                    const cleanName = requireNameOrFocus(
+                                        'Enter your Franchise Manager name first.'
+                                    );
+                                    if (!cleanName) return;
                                     setLocalError(null);
                                     setBusy(true);
                                     try {
@@ -920,8 +1157,12 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                             />
                             <button
                                 type="button"
-                                disabled={!localName.trim() || !carryInput.trim() || isLoading}
+                                disabled={!carryInput.trim() || isLoading}
                                 onClick={async () => {
+                                    const cleanName = requireNameOrFocus(
+                                        'Enter your Franchise Manager name first.'
+                                    );
+                                    if (!cleanName) return;
                                     const parsed = decodeCarryoverCode(carryInput);
                                     if (!parsed) {
                                         setLocalError('Invalid IPL28 carryover code.');
@@ -931,7 +1172,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                     setBusy(true);
                                     try {
                                         audio.click();
-                                        syncFormToStore(localName.trim());
+                                        syncFormToStore(cleanName);
                                         await store.createCarryoverRoom(parsed, {
                                             roomName: 'TATA IPL 2028 MINI-AUCTION',
                                             bidSec,
