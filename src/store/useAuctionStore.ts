@@ -1,4 +1,3 @@
-
 import { create } from 'zustand';
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import { audio } from '../lib/audio';
@@ -984,6 +983,11 @@ export interface AuctionStore {
 
 let activeChannel: RealtimeChannel | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
+let hostTickTimer: ReturnType<typeof setInterval> | null = null;
+let visHandler: (() => void) | null = null;
+let tableDebounceTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+let realtimeSubscribed = false;
+let syncCycleCount = 0;
 let pollInFlight = false;
 let lastFastPullMs = 0;
 let advancingLot = false;
@@ -1120,6 +1124,233 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         }
 
         return byPid;
+    };
+
+    // ==================== GRANULAR SINGLE-TABLE REALTIME SYNC ====================
+    const applyRoomRow = (rawRoom: any) => {
+        if (!rawRoom || !rawRoom.code) return;
+        const rowCode = String(rawRoom.code).trim().toUpperCase();
+        if (activeRoomGuard !== rowCode) return;
+
+        const prevRoom = get().room;
+        const prevLotBids = get().lotBids;
+        const normRoom = normalizeRoom(rawRoom);
+
+        if (normRoom.status === 'paused' && !normRoom.left_ms && get().pausedLeftMs > 0) {
+            normRoom.left_ms = get().pausedLeftMs;
+        }
+
+        if (normRoom.cur && !normRoom.bidder) {
+            const curPl = get().playersMap[String(normRoom.cur)];
+            if (curPl) {
+                const fixedBase = resolveBasePriceCr(curPl);
+                normRoom.bid = fixedBase;
+                normRoom.cur_bid = fixedBase;
+            }
+        }
+
+        let nextLotBids = prevLotBids;
+        const lotChanged = String(normRoom.cur ?? '') !== String(prevRoom?.cur ?? '');
+        if (lotChanged) {
+            nextLotBids =
+                normRoom.cur && normRoom.bidder
+                    ? [{ team: normRoom.bidder, amount: Number(normRoom.bid || 0), ts: Date.now() }]
+                    : [];
+        } else if (
+            normRoom.cur &&
+            normRoom.bidder &&
+            (Number(normRoom.bid || 0) !== Number(prevRoom?.bid || 0) ||
+                normRoom.bidder !== prevRoom?.bidder)
+        ) {
+            const latest = prevLotBids[0];
+            const amt = Number(normRoom.bid || 0);
+            if (!latest || latest.team !== normRoom.bidder || latest.amount !== amt) {
+                nextLotBids = [
+                    { team: normRoom.bidder, amount: amt, ts: Date.now() },
+                    ...prevLotBids.slice(0, 14),
+                ];
+            }
+        }
+
+        if (
+            normRoom.res_kind &&
+            normRoom.res_pid &&
+            (prevRoom?.res_pid !== normRoom.res_pid || prevRoom?.res_kind !== normRoom.res_kind)
+        ) {
+            const pName = get().playersMap[String(normRoom.res_pid)]?.name || 'Player';
+            if (normRoom.res_kind === 'sold' && normRoom.res_team) {
+                audio.sold();
+                get().pushToast(
+                    `SOLD: ${pName} → ${normRoom.res_team} (₹${Number(normRoom.res_price || 0).toFixed(2)} Cr)`,
+                    'success'
+                );
+            } else if (normRoom.res_kind === 'unsold') {
+                audio.unsold();
+                get().pushToast(`UNSOLD: ${pName}`, 'warn');
+            }
+        }
+
+        const syncedRetPlan: RetentionPlanKey =
+            normRoom.ret_plan && RET_PLANS[normRoom.ret_plan]
+                ? normRoom.ret_plan
+                : get().selectedRetPlan;
+
+        const passedTeams = lotChanged
+            ? extractPassedTeams(get().chat, normRoom.cur)
+            : get().passedTeams;
+
+        set({
+            code: normRoom.code,
+            room: normRoom,
+            selectedRetPlan: syncedRetPlan,
+            lotBids: nextLotBids,
+            passedTeams,
+            connectionStatus: 'live',
+        });
+    };
+
+    const syncRoomRow = async (codeArg?: string) => {
+        const targetCode = (codeArg || activeRoomGuard || '').trim().toUpperCase();
+        if (!targetCode || activeRoomGuard !== targetCode) return;
+        const { data, error } = await supabase
+            .from('rooms')
+            .select('*')
+            .eq('code', targetCode)
+            .maybeSingle();
+        if (error || activeRoomGuard !== targetCode) return;
+        if (!data) {
+            activeRoomGuard = '';
+            set({ room: null, code: '' });
+            return;
+        }
+        applyRoomRow(data);
+    };
+
+    const syncMembers = async (roomCode: string) => {
+        if (activeRoomGuard !== roomCode) return;
+        const { data, error } = await supabase
+            .from('room_members')
+            .select('*')
+            .eq('room_code', roomCode);
+        if (error || activeRoomGuard !== roomCode) return;
+
+        const membersList = (data ?? []) as Member[];
+        const myMemberRow = membersList.find((m) => m.uid === get().uid);
+        if (myMemberRow?.removed) {
+            activeRoomGuard = '';
+            hydratedShortlistKey = '';
+            get().unsubscribeRoom();
+            try {
+                localStorage.removeItem('ipl_room_code');
+            } catch {
+                // ignore
+            }
+            set({
+                code: '',
+                room: null,
+                savedRoomCode: '',
+                joinCode: '',
+                pausedLeftMs: 0,
+                members: [],
+                roomTeams: [],
+                roomPlayers: [],
+                roomShortlists: [],
+                chat: [],
+                messages: [],
+                trades: [],
+            });
+            get().pushToast('You were removed from this auction room by the host.', 'error');
+            return;
+        }
+
+        set({
+            members: membersList,
+            onlineUids: membersList.filter((m) => !m.removed).map((m) => m.uid),
+        });
+    };
+
+    const syncTeams = async (roomCode: string) => {
+        if (activeRoomGuard !== roomCode) return;
+        const { data, error } = await supabase
+            .from('room_teams')
+            .select('*')
+            .eq('room_code', roomCode);
+        if (error || activeRoomGuard !== roomCode) return;
+        set({
+            roomTeams: (data ?? []).map((t: any) => ({
+                ...t,
+                rtm: (t.rtm ?? t.rtm_left) ?? 0,
+                rtm_left: (t.rtm_left ?? t.rtm) ?? 0,
+            })),
+        });
+    };
+
+    const syncRoomPlayers = async (roomCode: string) => {
+        if (activeRoomGuard !== roomCode || advancingLot) return;
+        const { data, error } = await supabase
+            .from('room_players')
+            .select('*')
+            .eq('room_code', roomCode)
+            .range(0, 999);
+        if (error || activeRoomGuard !== roomCode) return;
+        set({ roomPlayers: (data ?? []).map(normalizeRoomPlayer) });
+    };
+
+    const syncChat = async (roomCode: string) => {
+        if (activeRoomGuard !== roomCode) return;
+        const { data, error } = await supabase
+            .from('room_chat')
+            .select('*')
+            .eq('room_code', roomCode)
+            .order('created_at', { ascending: false })
+            .limit(120);
+        if (error || activeRoomGuard !== roomCode) return;
+
+        const chatList = ((data ?? []) as any[])
+            .slice()
+            .reverse()
+            .map((c) => ({
+                ...c,
+                msg: (c.msg ?? c.text) ?? '',
+                text: (c.text ?? c.msg) ?? '',
+                ts: c.ts ?? c.created_at,
+            })) as ChatMessage[];
+
+        set({
+            chat: chatList,
+            messages: chatList,
+            passedTeams: extractPassedTeams(chatList, get().room?.cur),
+        });
+    };
+
+    const syncTrades = async (roomCode: string) => {
+        if (activeRoomGuard !== roomCode) return;
+        const { data, error } = await supabase
+            .from('room_trades')
+            .select('*')
+            .eq('room_code', roomCode)
+            .order('created_at', { ascending: false });
+        if (error || activeRoomGuard !== roomCode) return;
+        set({ trades: (data ?? []) as Trade[] });
+    };
+
+    const scheduleTableSync = (
+        table: 'room' | 'members' | 'teams' | 'players' | 'chat' | 'trades',
+        roomCode: string,
+        delayMs = 140
+    ) => {
+        const key = `${roomCode}:${table}`;
+        if (tableDebounceTimers[key]) clearTimeout(tableDebounceTimers[key]);
+        tableDebounceTimers[key] = setTimeout(() => {
+            delete tableDebounceTimers[key];
+            if (activeRoomGuard !== roomCode) return;
+            if (table === 'room') void syncRoomRow(roomCode);
+            else if (table === 'members') void syncMembers(roomCode);
+            else if (table === 'teams') void syncTeams(roomCode);
+            else if (table === 'players') void syncRoomPlayers(roomCode);
+            else if (table === 'chat') void syncChat(roomCode);
+            else if (table === 'trades') void syncTrades(roomCode);
+        }, delayMs);
     };
 
     const finalizeLotSale = async (
@@ -1698,13 +1929,13 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         pullRoomFast: async () => {
             if (!activeRoomGuard || advancingLot || pollInFlight) return;
             const now = Date.now();
-            if (now - lastFastPullMs < 400) return;
+            if (now - lastFastPullMs < 1200) return;
             lastFastPullMs = now;
             pollInFlight = true;
             try {
-                await get().refreshRoom(activeRoomGuard);
+                await syncRoomRow(activeRoomGuard);
                 const r = get().room;
-                if (r && r.status === 'live') {
+                if (r && r.status === 'live' && r.admin === get().uid) {
                     await get().tickAuction();
                 }
             } finally {
@@ -1717,15 +1948,21 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             const cleanCode = roomCode.trim().toUpperCase();
             if (!cleanCode) return;
             activeRoomGuard = cleanCode;
+            realtimeSubscribed = false;
+            syncCycleCount = 0;
 
             activeChannel = supabase
                 .channel(`room_${cleanCode}`)
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'rooms', filter: `code=eq.${cleanCode}` },
-                    () => {
-                        if (activeRoomGuard === cleanCode && !advancingLot) {
-                            void get().refreshRoom(cleanCode);
+                    (payload) => {
+                        if (activeRoomGuard !== cleanCode || advancingLot) return;
+                        const row = payload.new as Record<string, any> | null;
+                        if (payload.eventType === 'UPDATE' && row && row.code) {
+                            applyRoomRow(row);
+                        } else {
+                            scheduleTableSync('room', cleanCode, 80);
                         }
                     }
                 )
@@ -1733,14 +1970,14 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'room_members', filter: `room_code=eq.${cleanCode}` },
                     () => {
-                        if (activeRoomGuard === cleanCode) void get().refreshRoom(cleanCode);
+                        if (activeRoomGuard === cleanCode) scheduleTableSync('members', cleanCode);
                     }
                 )
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'room_teams', filter: `room_code=eq.${cleanCode}` },
                     () => {
-                        if (activeRoomGuard === cleanCode) void get().refreshRoom(cleanCode);
+                        if (activeRoomGuard === cleanCode) scheduleTableSync('teams', cleanCode);
                     }
                 )
                 .on(
@@ -1748,7 +1985,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     { event: '*', schema: 'public', table: 'room_players', filter: `room_code=eq.${cleanCode}` },
                     () => {
                         if (activeRoomGuard === cleanCode && !advancingLot) {
-                            void get().refreshRoom(cleanCode);
+                            scheduleTableSync('players', cleanCode, 220);
                         }
                     }
                 )
@@ -1756,33 +1993,59 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'room_chat', filter: `room_code=eq.${cleanCode}` },
                     () => {
-                        if (activeRoomGuard === cleanCode) void get().refreshRoom(cleanCode);
+                        if (activeRoomGuard === cleanCode) scheduleTableSync('chat', cleanCode);
                     }
                 )
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'room_trades', filter: `room_code=eq.${cleanCode}` },
                     () => {
-                        if (activeRoomGuard === cleanCode) void get().refreshRoom(cleanCode);
+                        if (activeRoomGuard === cleanCode) scheduleTableSync('trades', cleanCode);
                     }
                 )
-                .subscribe();
+                .subscribe((status) => {
+                    realtimeSubscribed = status === 'SUBSCRIBED';
+                    if (activeRoomGuard === cleanCode) {
+                        set({ connectionStatus: realtimeSubscribed ? 'live' : 'connected' });
+                    }
+                });
 
+            // 1. Zero-DB local tick loop (only the room host evaluates AI bids & timer expiry)
+            hostTickTimer = setInterval(() => {
+                if (activeRoomGuard !== cleanCode || advancingLot || tickingAuction) return;
+                const r = get().room;
+                if (r && r.status === 'live' && r.admin === get().uid) {
+                    void get().tickAuction();
+                }
+            }, 550);
+
+            // 2. Lightweight safety-net heartbeat (1-row check every 4s, full reconcile every 20s)
             pollTimer = setInterval(() => {
                 if (activeRoomGuard !== cleanCode || advancingLot || pollInFlight) return;
                 pollInFlight = true;
+                syncCycleCount++;
                 void (async () => {
                     try {
-                        await get().refreshRoom(cleanCode);
-                        const r = get().room;
-                        if (r && r.status === 'live') {
-                            await get().tickAuction();
+                        if (!realtimeSubscribed || syncCycleCount % 5 === 0) {
+                            await get().refreshRoom(cleanCode);
+                        } else if (get().room?.status === 'live') {
+                            await syncRoomRow(cleanCode);
                         }
                     } finally {
                         pollInFlight = false;
                     }
                 })();
-            }, 550);
+            }, 4000);
+
+            // 3. Instant catch-up when returning to the tab on mobile (e.g., from WhatsApp)
+            if (typeof document !== 'undefined') {
+                visHandler = () => {
+                    if (document.visibilityState === 'visible' && activeRoomGuard === cleanCode) {
+                        void get().refreshRoom(cleanCode);
+                    }
+                };
+                document.addEventListener('visibilitychange', visHandler);
+            }
         },
 
         unsubscribeRoom: () => {
@@ -1794,6 +2057,20 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 clearInterval(pollTimer);
                 pollTimer = null;
             }
+            if (hostTickTimer) {
+                clearInterval(hostTickTimer);
+                hostTickTimer = null;
+            }
+            if (visHandler && typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', visHandler);
+                visHandler = null;
+            }
+            for (const timer of Object.values(tableDebounceTimers)) {
+                clearTimeout(timer);
+            }
+            tableDebounceTimers = {};
+            realtimeSubscribed = false;
+            syncCycleCount = 0;
             pollInFlight = false;
         },
 
@@ -2350,7 +2627,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     .from('rooms')
                     .update({ ret_plan: selectedRetPlan })
                     .eq('code', room.code)
-                    .then(() => get().refreshRoom(room.code));
+                    .then(() => syncRoomRow(room.code));
             }
         },
 
@@ -2584,7 +2861,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     : `Confirmed ${retainedCount} retention(s) · ${rtmLeft} RTM card(s) ready!`,
                 'success'
             );
-            await get().refreshRoom(room.code);
+            await syncTeams(room.code);
         },
 
         startAuctionPhase: async () => {
@@ -2908,7 +3185,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
 
                 if (bidErr) throw new Error(bidErr.message);
 
-                await get().refreshRoom(room.code);
+                await syncRoomRow(room.code);
             } catch (err: any) {
                 get().pushToast(err?.message || 'Bid failed', 'error');
             } finally {
@@ -2945,7 +3222,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 is_system: true,
             });
 
-            await get().refreshRoom(room.code);
+            await syncChat(room.code);
             if (get().isHost() && get().room?.status === 'live') {
                 await get().tickAuction();
             }
@@ -2993,7 +3270,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 is_system: true,
             });
 
-            await get().refreshRoom(room.code);
+            await syncRoomRow(room.code);
         },
 
         rtmRespond: async (useRtm) => {
@@ -3129,7 +3406,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                                 text: `${rtmTeam} activated RTM for ${curPlayer.name} at ₹${dec.raiseTo.toFixed(2)} Cr! ${room.bidder} to match or yield.`,
                                 is_system: true,
                             });
-                            await get().refreshRoom(room.code);
+                            await syncRoomRow(room.code);
                         } else if (room.bidder) {
                             await supabase.from('room_chat').insert({
                                 room_code: room.code,
@@ -3247,7 +3524,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                                 .eq('cur', curPid)
                                 .eq('status', 'live');
 
-                            await get().refreshRoom(room.code);
+                            await syncRoomRow(room.code);
                             return;
                         }
                     }
@@ -3307,13 +3584,13 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     .eq('code', room.code);
                 if (fallbackErr) {
                     get().pushToast(`Could not pause: ${fallbackErr.message}`, 'error');
-                    await get().refreshRoom(room.code);
+                    await syncRoomRow(room.code);
                     return;
                 }
             }
 
             get().pushToast('Auction paused', 'info');
-            await get().refreshRoom(room.code);
+            await syncRoomRow(room.code);
         },
 
         resumeAuction: async () => {
@@ -3364,13 +3641,13 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     .eq('code', room.code);
                 if (fallbackErr) {
                     get().pushToast(`Could not resume: ${fallbackErr.message}`, 'error');
-                    await get().refreshRoom(room.code);
+                    await syncRoomRow(room.code);
                     return;
                 }
             }
 
             get().pushToast('Auction resumed', 'success');
-            await get().refreshRoom(room.code);
+            await syncRoomRow(room.code);
         },
 
         // Smart Skip Player: resolves using Human Shortlist Auto-Bids + Pool-Scaled AI + Tactical RTM
@@ -3916,7 +4193,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             .eq('cur', soldPid)
                             .eq('status', 'live');
 
-                        await get().refreshRoom(room.code);
+                        await syncRoomRow(room.code);
                         return;
                     }
                 }
@@ -4059,7 +4336,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     rtm_on: false,
                 })
                 .eq('code', room.code);
-            await get().refreshRoom(room.code);
+            await syncRoomRow(room.code);
         },
 
         updateRoomSettings: async (patch) => {
@@ -4119,7 +4396,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 );
             }
 
-            await get().refreshRoom(room.code);
+            await syncRoomRow(room.code);
         },
 
         updateSetting: async (key, value) => {
@@ -4278,7 +4555,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 text: clean,
                 is_system: false,
             });
-            await get().refreshRoom(room.code);
+            await syncChat(room.code);
         },
 
         sendReact: async (key) => {
@@ -4421,7 +4698,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             } else {
                 get().pushToast(`Trade proposal sent to ${toTeam}!`, 'success');
             }
-            await get().refreshRoom(room.code);
+            await Promise.all([syncTrades(room.code), syncChat(room.code)]);
         },
 
         triggerAiAutoTrade: async (silent = false) => {
@@ -4543,7 +4820,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 `New AI Trade Offer from ${offer.fromTeam} to ${offer.toTeam}!`,
                 'success'
             );
-            await get().refreshRoom(room.code);
+            await Promise.all([syncTrades(room.code), syncChat(room.code)]);
         },
 
         respondTrade: async (tradeId, action) => {
@@ -4570,7 +4847,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     is_system: true,
                 });
                 get().pushToast('Trade accepted — sent to Host for final approval', 'success');
-                await get().refreshRoom(room.code);
+                await Promise.all([syncTrades(room.code), syncChat(room.code)]);
                 return;
             }
 
@@ -4677,7 +4954,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 text: `Trade between ${fromTeam} and ${toTeam} was ${nextStatus}.`,
                 is_system: true,
             });
-            await get().refreshRoom(room.code);
+            await Promise.all([syncTrades(room.code), syncChat(room.code)]);
         },
 
         respondTradeTeam: async (tradeId, accept) => {
