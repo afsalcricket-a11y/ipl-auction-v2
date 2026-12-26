@@ -1,14 +1,13 @@
 {
   "name": "IPL Mega Auction 2027",
   "short_name": "IPL Auction",
-  "description": "Live multiplayer & AI-powered IPL Cricket Auction simulator with Pitch XI posters and Playoff Brackets.",
+  "description": "Real-time multiplayer + AI IPL Mega Auction simulator with Retention, RTM, Live Trades, Voice Auctioneer & 2028 Carryover.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait-primary",
+  "orientation": "portrait",
   "background_color": "#040d21",
   "theme_color": "#040d21",
-  "categories": [ "games", "sports" ],
   "icons": [
     {
       "src": "./icon.svg",

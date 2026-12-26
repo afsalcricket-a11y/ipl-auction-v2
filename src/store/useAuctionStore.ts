@@ -1004,6 +1004,8 @@ let hostTickTimer: ReturnType<typeof setInterval> | null = null;
 let visHandler: (() => void) | null = null;
 let tableDebounceTimers: Record<string, ReturnType<typeof setTimeout>> = {};
 let realtimeSubscribed = false;
+let presenceSynced = false;
+let presenceOnlineUids = new Set<string>();
 let syncCycleCount = 0;
 let pollInFlight = false;
 let lastFastPullMs = 0;
@@ -1282,7 +1284,9 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
 
         set({
             members: membersList,
-            onlineUids: membersList.filter((m) => !m.removed).map((m) => m.uid),
+            onlineUids: presenceSynced
+                ? Array.from(presenceOnlineUids)
+                : membersList.filter((m) => !m.removed).map((m) => m.uid),
         });
     };
 
@@ -1370,13 +1374,57 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         }, delayMs);
     };
 
+    // Silent engine runner election: keeps live auction running if Host disconnects,
+    // without ever changing rooms.admin or transferring Host permissions.
+    const canDriveAuctionEngine = (): boolean => {
+        const { room, uid, members } = get();
+        if (!room || room.status !== 'live' || activeRoomGuard !== room.code) return false;
+
+        // Original host always drives the auction engine when online
+        if (room.admin === uid) return true;
+
+        // Only active, non-removed room members can act as silent backup runners
+        const amActive = members.some((m) => !m.removed && m.uid === uid);
+        if (!amActive) return false;
+
+        const onlineNonHost = members
+            .filter((m) => !m.removed && m.uid !== room.admin)
+            .filter((m) => !presenceSynced || presenceOnlineUids.has(m.uid))
+            .map((m) => m.uid)
+            .sort();
+
+        const myRank = onlineNonHost.indexOf(uid);
+        if (myRank === -1) return false;
+
+        // 1. Host left the room or dropped from Realtime Presence -> #1 online member runs engine silently
+        const hostInRoom = Boolean(
+            room.admin && members.some((m) => !m.removed && m.uid === room.admin)
+        );
+        const hostOffline =
+            !hostInRoom ||
+            (presenceSynced && Boolean(room.admin) && !presenceOnlineUids.has(room.admin));
+
+        if (hostOffline && myRank === 0) return true;
+
+        // 2. Safety net if host's mobile browser is background-throttled and timer stalls past 0.0s
+        const staleTarget = room.cur ? room.ends_at : room.next_at;
+        if (staleTarget) {
+            const overdueMs = get().serverNow() - Date.parse(String(staleTarget));
+            if (overdueMs >= 2500 + myRank * 1500) return true;
+        }
+
+        return false;
+    };
+
     const finalizeLotSale = async (
         buyer: TeamCode,
         price: number,
         useRtm: boolean
-    ) => {
+    ): Promise<boolean> => {
         const { room, roomTeams, roomPlayers, playersMap, retention, selectedRetPlan } = get();
-        if (!room || room.status !== 'live' || !room.cur || advancingLot || !activeRoomGuard) return;
+        if (!room || room.status !== 'live' || !room.cur || advancingLot || !activeRoomGuard) {
+            return false;
+        }
 
         let saleCommitted = false;
         advancingLot = true;
@@ -1419,7 +1467,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
 
             if (closeErr || !Array.isArray(closedRows) || closedRows.length === 0) {
                 await get().refreshRoom(room.code);
-                return;
+                return false;
             }
 
             await updateRoomPlayerRow(room.code, roomPlayers, soldPid, {
@@ -1469,7 +1517,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         }
 
         // Let AI franchises organically pitch smart trades every 6 completed auction sales
-        if (saleCommitted && get().isHost() && get().getAiTeams().length > 0) {
+        if (saleCommitted && canDriveAuctionEngine() && get().getAiTeams().length > 0) {
             const completedSales = get().roomPlayers.filter(
                 (rp) => rp.status === 'sold' && !rp.is_retained
             ).length;
@@ -1477,6 +1525,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 void get().triggerAiAutoTrade(true);
             }
         }
+
+        return saleCommitted;
     };
 
     return {
@@ -1925,7 +1975,9 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 lotBids: nextLotBids,
                 passedTeams,
                 members: membersList,
-                onlineUids: membersList.filter((m) => !m.removed).map((m) => m.uid),
+                onlineUids: presenceSynced
+                    ? Array.from(presenceOnlineUids)
+                    : membersList.filter((m) => !m.removed).map((m) => m.uid),
                 roomTeams: (teamRes.data ?? []).map((t: any) => ({
                     ...t,
                     rtm: (t.rtm ?? t.rtm_left) ?? 0,
@@ -1954,7 +2006,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             try {
                 await syncRoomRow(activeRoomGuard);
                 const r = get().room;
-                if (r && r.status === 'live' && r.admin === get().uid) {
+                if (r && r.status === 'live' && canDriveAuctionEngine()) {
                     await get().tickAuction();
                 }
             } finally {
@@ -1968,10 +2020,23 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             if (!cleanCode) return;
             activeRoomGuard = cleanCode;
             realtimeSubscribed = false;
+            presenceSynced = false;
+            presenceOnlineUids = new Set([get().uid]);
             syncCycleCount = 0;
 
             activeChannel = supabase
-                .channel(`room_${cleanCode}`)
+                .channel(`room_${cleanCode}`, {
+                    config: { presence: { key: get().uid } },
+                })
+                .on('presence', { event: 'sync' }, () => {
+                    if (!activeChannel || activeRoomGuard !== cleanCode) return;
+                    const pState = activeChannel.presenceState();
+                    const liveUids = new Set<string>(Object.keys(pState));
+                    liveUids.add(get().uid);
+                    presenceOnlineUids = liveUids;
+                    presenceSynced = true;
+                    set({ onlineUids: Array.from(liveUids) });
+                })
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'rooms', filter: `code=eq.${cleanCode}` },
@@ -2024,16 +2089,22 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 )
                 .subscribe((status) => {
                     realtimeSubscribed = status === 'SUBSCRIBED';
+                    if (realtimeSubscribed && activeChannel && activeRoomGuard === cleanCode) {
+                        void activeChannel.track({
+                            uid: get().uid,
+                            name: get().myName || 'Manager',
+                            online_at: Date.now(),
+                        });
+                    }
                     if (activeRoomGuard === cleanCode) {
                         set({ connectionStatus: realtimeSubscribed ? 'live' : 'connected' });
                     }
                 });
 
-            // 1. Zero-DB local tick loop (only the room host evaluates AI bids & timer expiry)
+            // 1. Zero-DB local tick loop (Host when online; #1 online member silently if Host goes offline)
             hostTickTimer = setInterval(() => {
                 if (activeRoomGuard !== cleanCode || advancingLot || tickingAuction) return;
-                const r = get().room;
-                if (r && r.status === 'live' && r.admin === get().uid) {
+                if (canDriveAuctionEngine()) {
                     void get().tickAuction();
                 }
             }, 550);
@@ -2089,6 +2160,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             }
             tableDebounceTimers = {};
             realtimeSubscribed = false;
+            presenceSynced = false;
+            presenceOnlineUids = new Set();
             syncCycleCount = 0;
             pollInFlight = false;
         },
@@ -3336,7 +3409,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             });
 
             await syncChat(room.code);
-            if (get().isHost() && get().room?.status === 'live') {
+            if (canDriveAuctionEngine()) {
                 await get().tickAuction();
             }
         },
@@ -3421,7 +3494,6 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             if (tickingAuction || advancingLot) return;
             const {
                 room,
-                uid,
                 members,
                 passedTeams,
                 playersMap,
@@ -3430,7 +3502,9 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 retention,
                 selectedRetPlan,
             } = get();
-            if (!room || room.status !== 'live' || !activeRoomGuard) return;
+            if (!room || room.status !== 'live' || !activeRoomGuard || !canDriveAuctionEngine()) {
+                return;
+            }
 
             tickingAuction = true;
             try {
@@ -3438,7 +3512,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
 
                 if (!room.cur && room.next_at) {
                     const left = Date.parse(String(room.next_at)) - nowMs;
-                    if (left <= 0 && room.admin === uid && !advancingLot && get().room?.status === 'live') {
+                    if (left <= 0 && !advancingLot && get().room?.status === 'live') {
                         await get().nextPlayer();
                     }
                     return;
@@ -3451,7 +3525,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 const isAiRoom = room.mode === 'ai' || Boolean(room.ai_enabled);
 
                 // ===== RTM WINDOW HANDLING (AI DECISIONS + TIMER EXPIRY) =====
-                if (room.admin === uid && room.rtm_on && curPlayer && !advancingLot) {
+                if (room.rtm_on && curPlayer && !advancingLot) {
                     const endsMs = room.ends_at ? Date.parse(String(room.ends_at)) : 0;
                     const leftMs = endsMs - nowMs;
                     const stage = Number(room.rtm_stage || 1);
@@ -3499,7 +3573,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
 
                         if (dec.useRtm) {
                             const bidEnd = new Date(get().serverNow() + 7000).toISOString();
-                            await supabase
+                            const { data: rtmUpdated } = await supabase
                                 .from('rooms')
                                 .update({
                                     bid: dec.raiseTo,
@@ -3510,25 +3584,32 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                                 })
                                 .eq('code', room.code)
                                 .eq('cur', curPid)
-                                .eq('status', 'live');
+                                .eq('rtm_on', true)
+                                .eq('rtm_stage', 1)
+                                .eq('status', 'live')
+                                .select('code');
 
-                            await supabase.from('room_chat').insert({
-                                room_code: room.code,
-                                uid: 'system',
-                                name: 'AI RTM',
-                                text: `${rtmTeam} activated RTM for ${curPlayer.name} at ₹${dec.raiseTo.toFixed(2)} Cr! ${room.bidder} to match or yield.`,
-                                is_system: true,
-                            });
+                            if (Array.isArray(rtmUpdated) && rtmUpdated.length > 0) {
+                                await supabase.from('room_chat').insert({
+                                    room_code: room.code,
+                                    uid: 'system',
+                                    name: 'AI RTM',
+                                    text: `${rtmTeam} activated RTM for ${curPlayer.name} at ₹${dec.raiseTo.toFixed(2)} Cr! ${room.bidder} to match or yield.`,
+                                    is_system: true,
+                                });
+                            }
                             await syncRoomRow(room.code);
                         } else if (room.bidder) {
-                            await supabase.from('room_chat').insert({
-                                room_code: room.code,
-                                uid: 'system',
-                                name: 'AI RTM',
-                                text: `${rtmTeam} declined RTM on ${curPlayer.name}.`,
-                                is_system: true,
-                            });
-                            await finalizeLotSale(room.bidder, curBid, false);
+                            const committed = await finalizeLotSale(room.bidder, curBid, false);
+                            if (committed) {
+                                await supabase.from('room_chat').insert({
+                                    room_code: room.code,
+                                    uid: 'system',
+                                    name: 'AI RTM',
+                                    text: `${rtmTeam} declined RTM on ${curPlayer.name}.`,
+                                    is_system: true,
+                                });
+                            }
                         }
                         return;
                     }
@@ -3593,7 +3674,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     nonLeadingHumans.length > 0 &&
                     nonLeadingHumans.every((t) => passedTeams.includes(t));
 
-                if (room.admin === uid && isAiRoom && curPlayer && !room.rtm_on && !advancingLot) {
+                if (isAiRoom && curPlayer && !room.rtm_on && !advancingLot) {
                     const endsMs = room.ends_at ? Date.parse(String(room.ends_at)) : 0;
                     const leftMs = endsMs - nowMs;
                     const totalMs = Number(room.bid_sec || 8) * 1000;
@@ -3622,8 +3703,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                                 get().serverNow() + Number(room.bid_sec || 8) * 1000
                             ).toISOString();
 
-                            audio.bid();
-                            await supabase
+                            // Optimistic lock prevents duplicate AI bids if host reconnects mid-tick
+                            let bidQuery = supabase
                                 .from('rooms')
                                 .update({
                                     bid: pick.nextBid,
@@ -3637,13 +3718,22 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                                 .eq('cur', curPid)
                                 .eq('status', 'live');
 
+                            bidQuery = room.bidder
+                                ? bidQuery.eq('bidder', room.bidder).eq('bid', Number(room.bid || 0))
+                                : bidQuery.is('bidder', null);
+
+                            const { data: bidUpdated } = await bidQuery.select('code');
+                            if (Array.isArray(bidUpdated) && bidUpdated.length > 0) {
+                                audio.bid();
+                            }
+
                             await syncRoomRow(room.code);
                             return;
                         }
                     }
                 }
 
-                if (room.admin === uid && allHumansPassed && !room.rtm_on && !advancingLot && get().room?.status === 'live') {
+                if (allHumansPassed && !room.rtm_on && !advancingLot && get().room?.status === 'live') {
                     if (room.bidder) {
                         await get().sellNow();
                     } else {
@@ -3652,7 +3742,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                     return;
                 }
 
-                if (room.admin === uid && room.ends_at && !room.rtm_on && !advancingLot && get().room?.status === 'live') {
+                if (room.ends_at && !room.rtm_on && !advancingLot && get().room?.status === 'live') {
                     const left = Date.parse(String(room.ends_at)) - get().serverNow();
                     if (left <= -250) {
                         if (room.bidder) {
@@ -4155,8 +4245,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         },
 
         nextPlayer: async () => {
-            const { room, uid, roomPlayers, playersMap, retention } = get();
-            if (!room || room.admin !== uid || advancingLot || !activeRoomGuard) return;
+            const { room, roomPlayers, playersMap, retention } = get();
+            if (!room || !canDriveAuctionEngine() || advancingLot || !activeRoomGuard) return;
             if (room.status !== 'live' || room.cur) return;
 
             advancingLot = true;
@@ -4246,7 +4336,16 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 retention,
                 selectedRetPlan,
             } = get();
-            if (!room || room.status !== 'live' || room.admin !== uid || !room.cur || advancingLot || !activeRoomGuard) return;
+            if (
+                !room ||
+                room.status !== 'live' ||
+                (room.admin !== uid && !canDriveAuctionEngine()) ||
+                !room.cur ||
+                advancingLot ||
+                !activeRoomGuard
+            ) {
+                return;
+            }
 
             if (!room.bidder) {
                 await get().markUnsold();
@@ -4304,6 +4403,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                             })
                             .eq('code', room.code)
                             .eq('cur', soldPid)
+                            .eq('rtm_on', false)
                             .eq('status', 'live');
 
                         await syncRoomRow(room.code);
@@ -4317,7 +4417,16 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
 
         markUnsold: async () => {
             const { room, uid, roomPlayers, playersMap, retention } = get();
-            if (!room || room.status !== 'live' || room.admin !== uid || !room.cur || advancingLot || !activeRoomGuard) return;
+            if (
+                !room ||
+                room.status !== 'live' ||
+                (room.admin !== uid && !canDriveAuctionEngine()) ||
+                !room.cur ||
+                advancingLot ||
+                !activeRoomGuard
+            ) {
+                return;
+            }
 
             advancingLot = true;
             try {
