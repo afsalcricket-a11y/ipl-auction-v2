@@ -778,12 +778,26 @@ async function callBackend(path: string, body?: Record<string, unknown>): Promis
     return res.json().catch(() => ({}));
 }
 
+export interface PublicRoomSummary {
+    code: string;
+    name: string;
+    mode: AuctionMode;
+    status: Room['status'];
+    bid_sec: number;
+    ai_enabled: boolean;
+    late_join: boolean;
+    humanCount: number;
+    claimedTeams: number;
+    created_at?: string;
+}
+
 export interface CreateRoomInput {
     roomName?: string;
     mode?: AuctionMode;
     bidSec?: number;
     poolPreset?: PoolPreset;
     aiEnabled?: boolean;
+    isPublic?: boolean;
 }
 
 export interface TradeDraftState {
@@ -831,6 +845,8 @@ export interface AuctionStore {
     trades: Trade[];
     events: any[];
     onlineUids: string[];
+    publicRooms: PublicRoomSummary[];
+    publicRoomsLoading: boolean;
 
     tab: NavTab;
     activeTab: NavTab;
@@ -911,6 +927,7 @@ export interface AuctionStore {
     pullRoomFast: () => Promise<void>;
     subscribeRoom: (code: string) => void;
     unsubscribeRoom: () => void;
+    fetchPublicRooms: () => Promise<void>;
 
     createRoom: (opts?: CreateRoomInput) => Promise<void>;
     createCarryoverRoom: (
@@ -1494,6 +1511,8 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         trades: [],
         events: [],
         onlineUids: [],
+        publicRooms: [],
+        publicRoomsLoading: false,
 
         tab: 'live',
         activeTab: 'live',
@@ -2074,6 +2093,88 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             pollInFlight = false;
         },
 
+        fetchPublicRooms: async () => {
+            set({ publicRoomsLoading: true });
+            try {
+                const { data: roomRows, error } = await supabase
+                    .from('rooms')
+                    .select('code, name, title, mode, status, bid_sec, ai_enabled, late_join, created_at')
+                    .eq('is_public', true)
+                    .in('status', ['lobby', 'live', 'paused'])
+                    .order('created_at', { ascending: false })
+                    .limit(18);
+
+                if (error || !Array.isArray(roomRows) || roomRows.length === 0) {
+                    set({ publicRooms: [] });
+                    return;
+                }
+
+                const cutoffMs = Date.now() - 6 * 60 * 60 * 1000;
+                const freshRooms = roomRows.filter((r: any) => {
+                    if (r.created_at) {
+                        const ts = Date.parse(String(r.created_at));
+                        if (Number.isFinite(ts) && ts < cutoffMs) return false;
+                    }
+                    const canJoinLive =
+                        r.status === 'lobby' ||
+                        r.mode === 'ai' ||
+                        Boolean(r.ai_enabled) ||
+                        Boolean(r.late_join);
+                    return canJoinLive;
+                });
+
+                if (!freshRooms.length) {
+                    set({ publicRooms: [] });
+                    return;
+                }
+
+                const codes = freshRooms.map((r: any) => String(r.code));
+                const { data: memRows } = await supabase
+                    .from('room_members')
+                    .select('room_code, team, removed')
+                    .in('room_code', codes)
+                    .eq('removed', false);
+
+                const humanByCode: Record<string, number> = {};
+                const teamsByCode: Record<string, Set<string>> = {};
+
+                for (const m of (memRows ?? []) as any[]) {
+                    const rc = String(m.room_code || '');
+                    if (!rc) continue;
+                    humanByCode[rc] = (humanByCode[rc] || 0) + 1;
+                    if (m.team) {
+                        if (!teamsByCode[rc]) teamsByCode[rc] = new Set();
+                        teamsByCode[rc].add(String(m.team));
+                    }
+                }
+
+                const summaries: PublicRoomSummary[] = freshRooms
+                    .map((r: any) => {
+                        const code = String(r.code);
+                        return {
+                            code,
+                            name: String((r.name ?? r.title) || 'IPL Auction Room'),
+                            mode: (r.mode || 'ai') as AuctionMode,
+                            status: r.status as Room['status'],
+                            bid_sec: Number(r.bid_sec || 8),
+                            ai_enabled: Boolean(r.ai_enabled || r.mode === 'ai'),
+                            late_join: Boolean(r.late_join),
+                            humanCount: humanByCode[code] || 0,
+                            claimedTeams: teamsByCode[code]?.size || 0,
+                            created_at: r.created_at,
+                        };
+                    })
+                    .filter((r) => r.humanCount > 0 && r.claimedTeams < 10)
+                    .slice(0, 10);
+
+                set({ publicRooms: summaries });
+            } catch {
+                // ignore transient network errors
+            } finally {
+                set({ publicRoomsLoading: false });
+            }
+        },
+
         createRoom: async (opts) => {
             const state = get();
             const cleanName = ((((state.myName || state.playerName) || state.name) || '')).trim();
@@ -2090,31 +2191,43 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
             set({ loading: true, error: null });
             try {
                 const newCode = generateRoomCode();
-                const { data: roomRow, error: roomErr } = await supabase
+                const baseRoomPayload: Record<string, unknown> = {
+                    code: newCode,
+                    name: chosenRoomName,
+                    title: chosenRoomName,
+                    admin: state.uid,
+                    mode: chosenMode,
+                    ret_plan: state.selectedRetPlan,
+                    ai_enabled: isAi,
+                    late_join: true,
+                    bid_sec: chosenBidSec,
+                    status: 'lobby',
+                    phase: chosenMode === 'm2' ? 'retention' : 'auction',
+                    cur: null,
+                    cur_player: null,
+                    bid: 0,
+                    cur_bid: 0,
+                    bidder: null,
+                    cur_team: null,
+                    ends_at: null,
+                    bid_end: null,
+                };
+
+                let { data: roomRow, error: roomErr } = await supabase
                     .from('rooms')
-                    .insert({
-                        code: newCode,
-                        name: chosenRoomName,
-                        title: chosenRoomName,
-                        admin: state.uid,
-                        mode: chosenMode,
-                        ret_plan: state.selectedRetPlan,
-                        ai_enabled: isAi,
-                        late_join: true,
-                        bid_sec: chosenBidSec,
-                        status: 'lobby',
-                        phase: chosenMode === 'm2' ? 'retention' : 'auction',
-                        cur: null,
-                        cur_player: null,
-                        bid: 0,
-                        cur_bid: 0,
-                        bidder: null,
-                        cur_team: null,
-                        ends_at: null,
-                        bid_end: null,
-                    })
+                    .insert({ ...baseRoomPayload, is_public: Boolean(opts?.isPublic ?? true) })
                     .select()
                     .single();
+
+                if (roomErr && /is_public/i.test(roomErr.message || '')) {
+                    const retry = await supabase
+                        .from('rooms')
+                        .insert(baseRoomPayload)
+                        .select()
+                        .single();
+                    roomRow = retry.data;
+                    roomErr = retry.error;
+                }
 
                 if (roomErr || !roomRow) {
                     throw new Error(roomErr?.message || 'Failed to create room');

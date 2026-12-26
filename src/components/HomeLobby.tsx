@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
     Activity,
     ArrowRight,
@@ -10,11 +10,13 @@ import {
     Crown,
     Flame,
     Gavel,
+    Globe,
     Link2,
     Lock,
     LogOut,
     Play,
     Radio,
+    RefreshCw,
     Search,
     Share2,
     Shield,
@@ -86,6 +88,9 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
     const savedRoomCode = useAuctionStore((s) => s.savedRoomCode);
     const dismissSavedRoom = useAuctionStore((s) => s.dismissSavedRoom);
     const allPlayersCount = useAuctionStore((s) => s.players.length);
+    const publicRooms = useAuctionStore((s) => s.publicRooms);
+    const publicRoomsLoading = useAuctionStore((s) => s.publicRoomsLoading);
+    const fetchPublicRooms = useAuctionStore((s) => s.fetchPublicRooms);
 
     const [localName, setLocalName] = useState<string>(
         () =>
@@ -101,12 +106,17 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
     const [retPlan, setRetPlan] = useState<RetentionPlanKey>('18_14_11');
     const [m2AiEnabled, setM2AiEnabled] = useState(true);
     const [bidSec, setBidSec] = useState(8);
+    const [isPublicRoom, setIsPublicRoom] = useState(true);
     const [inviteCode, setInviteCode] = useState<string>(() => readJoinCodeFromUrl());
     const [joinCode, setJoinCode] = useState<string>(() => readJoinCodeFromUrl());
     const [savedCarryover, setSavedCarryover] = useState(() => loadCarryoverSnapshot());
     const [carryInput, setCarryInput] = useState('');
     const [busy, setBusy] = useState(false);
     const [localError, setLocalError] = useState<string | null>(null);
+
+    useEffect(() => {
+        void fetchPublicRooms();
+    }, [fetchPublicRooms]);
 
     const isLoading = Boolean(busy || store.loading);
     const activeError: string | null = localError || store.error || null;
@@ -152,6 +162,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                 bidSec,
                 poolPreset,
                 aiEnabled: effectiveAiEnabled,
+                isPublic: isPublicRoom,
             });
         } catch (err: any) {
             setLocalError(err?.message || 'Failed to initialize auction room');
@@ -572,6 +583,38 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                         </div>
                     </div>
 
+                    {/* PUBLIC LOBBY VS PRIVATE CODE TOGGLE */}
+                    <div className="grid grid-cols-2 gap-2">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                audio.click();
+                                setIsPublicRoom(true);
+                            }}
+                            className={`flex items-center justify-center gap-1.5 rounded-sm border py-2 font-mono text-[10px] font-black uppercase transition ${isPublicRoom
+                                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                                    : 'border-white/10 bg-black/40 text-slate-400 hover:border-white/25'
+                                }`}
+                        >
+                            <Globe className="h-3.5 w-3.5" />
+                            Public Lobby
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                audio.click();
+                                setIsPublicRoom(false);
+                            }}
+                            className={`flex items-center justify-center gap-1.5 rounded-sm border py-2 font-mono text-[10px] font-black uppercase transition ${!isPublicRoom
+                                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                                    : 'border-white/10 bg-black/40 text-slate-400 hover:border-white/25'
+                                }`}
+                        >
+                            <Lock className="h-3.5 w-3.5" />
+                            Private (Code Only)
+                        </button>
+                    </div>
+
                     <button
                         type="button"
                         disabled={!localName.trim() || isLoading}
@@ -585,7 +628,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                     </button>
                 </section>
 
-                {/* RIGHT COLUMN: JOIN ROOM, REJOIN, SOLO ARENAS & 2028 CARRYOVER (5 COLS) */}
+                {/* RIGHT COLUMN: JOIN ROOM, PUBLIC ROOMS, REJOIN, SOLO ARENAS & 2028 CARRYOVER (5 COLS) */}
                 <aside className="space-y-4 lg:col-span-5">
                     {/* JOIN LIVE ROOM TERMINAL */}
                     <div className="hud-panel hud-chamfer space-y-3 p-4">
@@ -625,6 +668,91 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                 <ArrowRight className="h-3.5 w-3.5" />
                             </button>
                         </div>
+                    </div>
+
+                    {/* LIVE PUBLIC ROOMS BROWSER */}
+                    <div className="hud-panel hud-chamfer space-y-2.5 p-4">
+                        <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                            <div className="flex items-center gap-2">
+                                <Globe className="h-4 w-4 text-cyan-400" />
+                                <h2 className="text-xs font-black tracking-widest text-white uppercase">
+                                    Live Public Rooms
+                                </h2>
+                            </div>
+                            <button
+                                type="button"
+                                disabled={publicRoomsLoading}
+                                onClick={() => {
+                                    audio.click();
+                                    void fetchPublicRooms();
+                                }}
+                                className="inline-flex items-center gap-1 rounded-sm border border-white/15 bg-black/45 px-2 py-1 font-mono text-[9px] font-black text-cyan-300 uppercase hover:border-cyan-400 disabled:opacity-40"
+                            >
+                                <RefreshCw
+                                    className={`h-3 w-3 ${publicRoomsLoading ? 'animate-spin' : ''}`}
+                                />
+                                REFRESH
+                            </button>
+                        </div>
+
+                        {publicRooms.length === 0 ? (
+                            <p className="py-2 text-[11px] text-[var(--text-muted)]">
+                                {publicRoomsLoading
+                                    ? 'Scanning for open public tables...'
+                                    : 'No open public rooms right now. Open a Public Lobby on the left and players worldwide can join in 1 tap.'}
+                            </p>
+                        ) : (
+                            <div className="space-y-2">
+                                {!localName.trim() && (
+                                    <p className="font-mono text-[10px] text-amber-300">
+                                        Enter your manager name first to join an open room.
+                                    </p>
+                                )}
+                                <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                                    {publicRooms.map((pr) => (
+                                        <div
+                                            key={pr.code}
+                                            className="hud-tile flex items-center justify-between gap-2 p-2.5"
+                                        >
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5">
+                                                    <span
+                                                        className={`rounded-sm px-1.5 py-0.5 font-mono text-[8px] font-black uppercase ${pr.status === 'lobby'
+                                                                ? 'bg-emerald-500/20 text-emerald-300'
+                                                                : 'bg-rose-500/20 text-rose-300'
+                                                            }`}
+                                                    >
+                                                        {pr.status === 'lobby' ? 'LOBBY' : 'LIVE'}
+                                                    </span>
+                                                    <span className="truncate text-xs font-extrabold text-white">
+                                                        {pr.name}
+                                                    </span>
+                                                </div>
+                                                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[9px] text-[var(--text-muted)]">
+                                                    <span className="text-amber-300">{pr.code}</span>
+                                                    <span>
+                                                        {pr.claimedTeams}/10 TEAMS ({10 - pr.claimedTeams} OPEN)
+                                                    </span>
+                                                    <span>{pr.bid_sec}S</span>
+                                                    {pr.ai_enabled && (
+                                                        <span className="text-cyan-300">AI ON</span>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            <button
+                                                type="button"
+                                                disabled={!localName.trim() || isLoading}
+                                                onClick={() => void handleJoin(pr.code)}
+                                                className="shrink-0 rounded-sm bg-cyan-400 px-3 py-1.5 font-mono text-[10px] font-black text-slate-950 uppercase transition hover:brightness-110 active:scale-95 disabled:opacity-40"
+                                            >
+                                                JOIN
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     {/* PREVIOUS SESSION REJOIN */}
@@ -837,6 +965,11 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                     </div>
                 </aside>
             </div>
+
+            <footer className="pt-2 text-center font-mono text-[10px] text-slate-500">
+                Unofficial fan-made cricket auction simulator built for entertainment. Not
+                affiliated with BCCI, TATA, or official IPL franchises.
+            </footer>
         </div>
     );
 }
