@@ -1,7 +1,7 @@
 {
-  "name": "IPL Mega Auction 2027",
-  "short_name": "IPL Auction",
-  "description": "Real-time multiplayer + AI IPL Mega Auction simulator with Retention, RTM, Live Trades, Voice Auctioneer & 2028 Carryover.",
+  "name": "T20 Mega Auction 2027",
+  "short_name": "T20 Auction",
+  "description": "Real-time multiplayer + AI T20 Mega Auction simulator with Retention, RTM, Live Trades, Voice Auctioneer & 2028 Carryover.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

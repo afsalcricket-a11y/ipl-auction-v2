@@ -110,7 +110,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
             localStorage.getItem('ipl_player_name') ||
             ''
     );
-    const [roomName, setRoomName] = useState('TATA IPL MEGA AUCTION 2027');
+    const [roomName, setRoomName] = useState('T20 MEGA AUCTION 2027');
     const [mode, setMode] = useState<RoomMode>('ai');
     const [poolPreset, setPoolPreset] = useState<PoolPreset>('mega');
     const [retPlan, setRetPlan] = useState<RetentionPlanKey>('18_14_11');
@@ -165,7 +165,6 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                 );
             })
             .sort((a, b) => {
-                // Prioritize lobby rooms waiting to start, then highest active player count
                 const aLobby = a.status === 'lobby' ? 1 : 0;
                 const bLobby = b.status === 'lobby' ? 1 : 0;
                 if (aLobby !== bLobby) return bLobby - aLobby;
@@ -185,7 +184,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
             myName: cleanName,
             playerName: cleanName,
             name: cleanName,
-            roomName: roomName.trim() || 'TATA IPL MEGA AUCTION 2027',
+            roomName: roomName.trim() || 'T20 MEGA AUCTION 2027',
             mode,
             poolPreset,
             selectedRetPlan: retPlan,
@@ -219,7 +218,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
             audio.click();
             syncFormToStore(cleanName);
             await store.createRoom({
-                roomName: roomName.trim() || 'TATA IPL MEGA AUCTION 2027',
+                roomName: roomName.trim() || 'T20 MEGA AUCTION 2027',
                 mode,
                 bidSec,
                 poolPreset,
@@ -274,7 +273,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                             </span>
                         </div>
                         <h1 className="font-broadcast text-4xl leading-none font-bold tracking-wide text-white sm:text-5xl">
-                            IPL MEGA AUCTION <span className="text-amber-400">2027</span>
+                            T20 MEGA AUCTION <span className="text-amber-400">2027</span>
                         </h1>
                         <p className="max-w-xl text-xs leading-relaxed text-[var(--text-muted)]">
                             Join an open public auction table in 1 tap or host your own 10-franchise
@@ -1125,7 +1124,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                         audio.click();
                                         syncFormToStore(cleanName);
                                         await store.createCarryoverRoom(savedCarryover, {
-                                            roomName: 'TATA IPL 2028 MINI-AUCTION',
+                                            roomName: 'T20 2028 MINI-AUCTION',
                                             bidSec,
                                             aiEnabled: true,
                                         });
@@ -1174,7 +1173,7 @@ export function HomeScreen({ onOpenOfflineAi }: HomeScreenProps) {
                                         audio.click();
                                         syncFormToStore(cleanName);
                                         await store.createCarryoverRoom(parsed, {
-                                            roomName: 'TATA IPL 2028 MINI-AUCTION',
+                                            roomName: 'T20 2028 MINI-AUCTION',
                                             bidSec,
                                             aiEnabled: true,
                                         });
@@ -1308,7 +1307,7 @@ export function LobbyScreen() {
                             </span>
                         </div>
                         <h2 className="font-broadcast mt-1 text-3xl leading-none font-bold text-white sm:text-4xl">
-                            {room.name || 'IPL AUCTION HALL'}
+                            {room.name || 'T20 AUCTION HALL'}
                         </h2>
                     </div>
 

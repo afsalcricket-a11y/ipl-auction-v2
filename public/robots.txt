@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://afsalcricket-a11y.github.io/ipl-auction-v2/sitemap.xml

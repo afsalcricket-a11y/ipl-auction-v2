@@ -613,7 +613,7 @@ function normalizeRoom(raw: any): Room {
     const rtmOn = Boolean(raw.rtm_on || raw.phase === 'rtm');
     return {
         ...raw,
-        name: (raw.name ?? raw.title) ?? 'IPL Auction Room',
+        name: (raw.name ?? raw.title) ?? 'T20 Auction Room',
         cur,
         cur_player: cur !== null && cur !== undefined ? String(cur) : null,
         bid,
@@ -1536,7 +1536,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
         myName: getSavedName(),
         playerName: getSavedName(),
         name: getSavedName(),
-        roomName: 'TATA IPL MEGA AUCTION 2027',
+        roomName: 'T20 MEGA AUCTION 2027',
         mode: 'ai',
         poolPreset: 'mega',
         ai_enabled: true,
@@ -2242,7 +2242,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                         const openTeams = TEAMS.filter((t) => !claimedSet.has(t));
                         return {
                             code,
-                            name: String((r.name ?? r.title) || 'IPL Auction Room'),
+                            name: String((r.name ?? r.title) || 'T20 Auction Room'),
                             mode: (r.mode || 'ai') as AuctionMode,
                             status: r.status as Room['status'],
                             bid_sec: Number(r.bid_sec || 8),
@@ -2277,7 +2277,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
                 chosenMode === 'ai' ||
                 Boolean(opts?.aiEnabled ?? (chosenMode === 'm2' && state.ai_enabled));
             const chosenBidSec = Number((opts?.bidSec || state.bidSec) || 8);
-            const chosenRoomName = (((opts?.roomName || state.roomName) || 'TATA IPL MEGA AUCTION 2027')).trim();
+            const chosenRoomName = (((opts?.roomName || state.roomName) || 'T20 MEGA AUCTION 2027')).trim();
 
             set({ loading: true, error: null });
             try {
@@ -2419,7 +2419,7 @@ export const useAuctionStore = create<AuctionStore>((set, get) => {
 
             const isAi = opts?.aiEnabled ?? true;
             const chosenBidSec = Number((opts?.bidSec || state.bidSec) || 8);
-            const chosenRoomName = (opts?.roomName || 'TATA IPL 2028 MINI-AUCTION').trim();
+            const chosenRoomName = (opts?.roomName || 'T20 2028 MINI-AUCTION').trim();
 
             set({ loading: true, error: null });
             try {
